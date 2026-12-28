@@ -34,6 +34,13 @@ jobs:
       # 244 tests, of which the fixture pairs are the point: every structural
       # check runs against a project that must fail it and one that must pass.
       # A check added without that pair fails this step by design.
+      # Three tests compare a gate with the skill and the libraries it follows.
+      - name: Siblings
+        run: |
+          for library in backend-pattern-skill nestjs-server utils; do
+            git clone --quiet --depth 1 "https://github.com/turystack/$library.git" "../$library"
+          done
+
       - name: Unit Tests
         run: pnpm test:cov
 
