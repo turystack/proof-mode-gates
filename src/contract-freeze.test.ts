@@ -52,11 +52,7 @@ describe('defaultBranch', () => {
 	it('is the one the remote declares, when the clone knows it', async () => {
 		repositoryOn('main')
 		git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
-		git(
-			'symbolic-ref',
-			'refs/remotes/origin/HEAD',
-			'refs/remotes/origin/trunk',
-		)
+		git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
 
 		expect(await defaultBranch(root)).toBe('origin/trunk')
 	})
