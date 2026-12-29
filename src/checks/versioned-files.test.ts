@@ -34,14 +34,13 @@ const inGit: Partial<CheckContext> = {
 
 describe('gate:proof-not-versioned (HRN-60)', () => {
 	const PROOFS = {
-		'.board/evidence/T-1/list.webp': '',
 		'evidence/home.png': '',
 		'evidence/order.png': '',
 	}
 	const filesOf = async (context: CheckContext) =>
 		(await proofNotVersioned.run(context)).violations.map(({ file }) => file)
 
-	it('reports each capture folder once, and each working list', async () => {
+	it('reports the captures at the root once, and each working list', async () => {
 		expect(
 			await filesOf(
 				contextOf(
@@ -58,7 +57,6 @@ describe('gate:proof-not-versioned (HRN-60)', () => {
 			'apps/console/e2e/COBERTURA.md',
 			'COVERAGE.md',
 			'packages/mobile-ui/e2e/FORA.md',
-			'.board/evidence',
 			'evidence',
 		])
 	})
@@ -69,19 +67,18 @@ describe('gate:proof-not-versioned (HRN-60)', () => {
 				contextOf(
 					{
 						...PROOFS,
-						'.gitignore': '/evidence/\n.board/evidence/\n',
+						'.gitignore': '/evidence/\n',
 					},
 					inGit,
 				),
 			),
 		).toEqual([
-			'.board/evidence',
 			'evidence',
 		])
 	})
 
 	it.each([
-		'/evidence/\n.board/evidence/',
+		'/evidence/',
 		'# proofs\nevidence',
 		'**/evidence/',
 		'*.png\n*.webp',
@@ -110,11 +107,12 @@ describe('gate:proof-not-versioned (HRN-60)', () => {
 		])
 	})
 
-	it('leaves a domain named evidence, a doc and the reports alone', async () => {
+	it('leaves the captures and reports of the board, a domain named evidence and a doc alone', async () => {
 		expect(
 			await filesOf(
 				contextOf(
 					{
+						'.board/evidence/T-1/list.webp': '',
 						'.board/reports/T-1/gate-report.json': '',
 						'blueprint/content/coverage.md': '',
 						'domains/evidence/src/index.ts': '',

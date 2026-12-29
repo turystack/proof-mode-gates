@@ -3868,6 +3868,7 @@ const PAIRS: Record<string, Pair> = {
 
 	'proof-not-versioned': {
 		clean: {
+			'.board/evidence/T-1/list.webp': '',
 			'.board/reports/T-1/gate-report.json': '{}',
 			'package.json': '{}',
 		},

@@ -5,8 +5,8 @@ import type { Check, CheckContext, Violation } from '@/types.js'
 
 import { conclude } from '@/checks/conclude.js'
 
-/** Where the pictures of a proof live, on the machine that took them. */
-const CAPTURE_FOLDER = /^(?:\.board\/)?evidence\//
+/** A capture folder at the root; the board's own, `.board/evidence/`, is in git. */
+const LOOSE_CAPTURES = /^evidence\//
 const WORKING_LIST = /(?:^|\/)(?:COBERTURA|COVERAGE|FORA)\.md$/
 
 /** Whether one line of a `.gitignore` covers a file: a name at any depth, a path from the root. */
@@ -53,13 +53,13 @@ async function ignoredOnDisk(
 }
 
 /**
- * `HRN-60` — the pictures of a proof and a working list stay out of the
- * repository.
+ * `HRN-60` — a proof belongs to its task, in `.board/evidence/T-n/`, and a
+ * working list stays out of the repository.
  *
- * A capture proves a screen to the person looking at it today; in git it is
- * weight every clone carries for good. A list of what is left to cover is true
- * for a week. Both stay on the disk of who works, and the record names the
- * file. One finding per capture folder, one per list.
+ * The board's captures go in git with the task, so whoever opens the board after
+ * the merge sees them. An `evidence/` at the root belongs to no task and no page
+ * reads it. A list of what is left to cover is true for a week. One finding for
+ * the folder, one per list.
  */
 export const proofNotVersioned: Check = {
 	id: 'proof-not-versioned',
@@ -68,19 +68,19 @@ export const proofNotVersioned: Check = {
 	],
 	async run(context: CheckContext) {
 		const isIgnored = await ignoredOnDisk(context)
-		const captures = new Map<string, number>()
 		const violations: Violation[] = []
+		let looseCaptures = 0
 
 		for (const file of context.files) {
-			const folder = CAPTURE_FOLDER.exec(file)?.[0]
+			const isLoose = LOOSE_CAPTURES.test(file)
 			const isList = WORKING_LIST.test(file)
 
-			if ((folder === undefined && !isList) || isIgnored(file)) {
+			if ((!isLoose && !isList) || isIgnored(file)) {
 				continue
 			}
 
-			if (folder !== undefined) {
-				captures.set(folder, (captures.get(folder) ?? 0) + 1)
+			if (isLoose) {
+				looseCaptures += 1
 				continue
 			}
 
@@ -92,10 +92,10 @@ export const proofNotVersioned: Check = {
 			})
 		}
 
-		for (const [folder, count] of captures) {
+		if (looseCaptures > 0) {
 			violations.push({
-				file: folder.slice(0, -1),
-				message: `${count} proof file(s) versioned or about to be — they stay on the disk and the record names them: add \`/${folder}\` to .gitignore, and \`git rm -r --cached ${folder.slice(0, -1)}\` what is already in`,
+				file: 'evidence',
+				message: `${looseCaptures} proof file(s) in \`evidence/\` at the root, where no task shows them — move each to \`.board/evidence/T-n/\`, or take the folder out of git`,
 				rule: 'HRN-60',
 			})
 		}

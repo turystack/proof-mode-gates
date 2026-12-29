@@ -43,7 +43,6 @@ import type { Check, CheckContext, Violation } from '@/types.js'
 import { conclude } from '@/checks/conclude.js'
 import {
 	assembleBoard,
-	boardDirectory,
 	type DeliveryPayload,
 	declaredIds,
 	deliveryPayload,
@@ -830,14 +829,10 @@ export const phaseEvidence: Check = {
 				continue
 			}
 
-			const committed = await context.atHead?.(read.file)
-
 			violations.push(
 				...phaseFindings(task, where, read.file, read.payload, {
 					coversTooMuch: (file) => coversTooMuch(found.file, file),
-					fileExists: (file) =>
-						existsInRepository(context, file) ||
-						wasLeftOnDisk(context, file, committed),
+					fileExists: (file) => existsInRepository(context, file),
 					passedGates: passedGatesOf(read.payload),
 					specTests: specTestsOf(read.payload),
 					testExists: (test) => testInRepository(context, test),
@@ -1011,45 +1006,12 @@ function touchProblems(
 		)
 }
 
-/**
- * Whether a proof file that is not here was left on the disk of who took it.
- *
- * Captures are not versioned (`HRN-60`), so a clone has the record and not the
- * picture. That is told from a file nobody has by two signs together: its whole
- * folder is missing, and the record already named it in the last commit. On the
- * machine that takes them, a capture that is missing is missing.
- */
-function wasLeftOnDisk(
-	context: CheckContext,
-	file: string,
-	committed: string | undefined,
-): boolean {
-	const clean = file.replace(/^\.\//, '')
-	const isCapture = /^(?:\.board\/)?evidence\/./.test(clean)
-
-	if (!isCapture || !committed) {
-		return false
-	}
-
-	const folder = clean.slice(0, clean.lastIndexOf('/'))
-	const hasFolder = existsInRepository(context, folder)
-
-	return (
-		!hasFolder &&
-		[
-			clean,
-			clean.replace(/^\.board\//, ''),
-		].some((path) => committed.includes(`"${path}"`))
-	)
-}
-
 /** What is wrong with one piece of a task's evidence. */
 function evidenceProblem(
 	context: CheckContext,
 	boardFile: string,
 	task: Task,
 	entry: Evidence | null,
-	committed: string | undefined,
 ): string | undefined {
 	const file = entry?.file
 
@@ -1093,10 +1055,7 @@ function evidenceProblem(
 			: []),
 	]) {
 		const ownFolder = path.startsWith(`evidence/${task.id}/`)
-		const inBoard = `${boardDirectory(boardFile)}/${path}`
-		const found =
-			existsInRepository(context, inBoard) ||
-			wasLeftOnDisk(context, inBoard, committed)
+		const found = findBoardFile(context, boardFile, path)
 
 		if (!ownFolder || !found) {
 			return `${path} is not a file of evidence/${task.id}/ beside the board`
@@ -1363,23 +1322,13 @@ export const taskShape: Check = {
 
 			const evidence = task.evidence
 			const evidenceIsList = Array.isArray(evidence)
-			const committed = [
-				await context.atHead?.(`${TASKS_DIRECTORY}/${task.id}.json`),
-				await context.atHead?.(found.file),
-			].join('\n')
 
 			if (!evidenceIsList) {
 				flag('BRD-7', `${where} · evidence is not a list`)
 			}
 
 			for (const entry of evidenceIsList ? evidence : []) {
-				const problem = evidenceProblem(
-					context,
-					found.file,
-					task,
-					entry,
-					committed,
-				)
+				const problem = evidenceProblem(context, found.file, task, entry)
 
 				if (problem) {
 					flag('BRD-7', `${where} · ${problem}`)

@@ -1,8 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { boardFiles } from '@/board-files.fixture.js'
 import { type GateReport, reportPhaseProblems, verdictOf } from '@/report.js'
@@ -1162,25 +1158,6 @@ describe('phase-evidence · evidence is something a reader can open', () => {
 		).toEqual([])
 	})
 
-	it('accepts, in a clone, the capture the committed report names, and nothing else missing', async () => {
-		const project = files([
-			{
-				file: `${BOARD_DIR}/evidence/T-1/list.webp`,
-			},
-			{
-				file: 'migrations/0002.sql',
-			},
-		])
-		const result = await phaseEvidence.run({
-			...contextOf(project),
-			atHead: async (file) => project[file as keyof typeof project],
-		})
-
-		expect(result.violations.map(({ message }) => message)).toEqual([
-			expect.stringContaining('migrations/0002.sql'),
-		])
-	})
-
 	it('refuses a file that is not there, a gate nobody runs and a test no spec lists', async () => {
 		expect(
 			await messages(
@@ -1647,79 +1624,6 @@ describe('task-shape · owner, touches, evidence and one file per task', () => {
 		expect(messages).toContainEqual(
 			expect.stringMatching(/^BRD-5 T-1 · TC-1 is proved by "src\/none/),
 		)
-	})
-
-	describe('a capture git does not version (HRN-60)', () => {
-		const taker = mkdtempSync(join(tmpdir(), 'captures-taker-'))
-		const clone = mkdtempSync(join(tmpdir(), 'captures-clone-'))
-
-		mkdirSync(join(taker, FOLDER), {
-			recursive: true,
-		})
-		writeFileSync(join(taker, FOLDER, 'list.webp'), 'x')
-
-		afterAll(() => {
-			for (const root of [
-				taker,
-				clone,
-			]) {
-				rmSync(root, {
-					force: true,
-					recursive: true,
-				})
-			}
-		})
-
-		const shows = (file: string) =>
-			board(
-				task({
-					evidence: [
-						{
-							...image,
-							file,
-						},
-					],
-				}),
-			)
-		const foundIn = async (
-			workingDirectory: string,
-			files: Files,
-			committed: Files,
-		) =>
-			(
-				await taskShape.run({
-					...contextOf({
-						...SITE,
-						...files,
-					}),
-					atHead: async (file) => committed[file],
-					workingDirectory,
-				})
-			).violations.map(({ message }) => message)
-
-		it('is found on the disk of who took it', async () => {
-			expect(await foundIn(taker, shows(image.file), {})).toEqual([])
-		})
-
-		it('is missing there when the record names another file', async () => {
-			const files = shows('evidence/T-1/other.webp')
-
-			expect(await foundIn(taker, files, files)).toEqual([
-				expect.stringMatching(/other\.webp is not a file of evidence\/T-1\//),
-			])
-		})
-
-		it('is taken from the committed record in a clone, which has no captures', async () => {
-			const files = shows(image.file)
-
-			expect(await foundIn(clone, files, files)).toEqual([])
-		})
-
-		it('is missing in a clone when no commit names it', async () => {
-			expect(await foundIn(clone, shows(image.file), shows('x'))).toEqual([
-				expect.stringMatching(/is not a file of evidence\/T-1\//),
-			])
-		})
 	})
 
 	it('names the file nobody can read, and keeps reading the others', async () => {

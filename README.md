@@ -107,12 +107,11 @@ task's impact.
 | `contract-frozen` | HRN-39 | for a task being built with a validated Design and no recorded run: the contract's files equal `designValidatedCommit` (without it, the merge-base with the default branch), unless `contractChangeApprovedBy` and `contractChangeApprovedAt` are on the task |
 | `delivery-reviewed` | HRN-51 | a done task's last delivery names its `review`: the JSON `turystack-code-review` answers, with a `reviewed_commit`, `complete` and the verdict `clean` |
 | `board-report-linked` | BRD-3 | a delivery only on a done task, dated on or after its start, pointing at a gate report whose `task.id` is that task |
-| `phase-evidence` | BRD-10 | each phase the impact implies, with evidence: a file in the repository or on the disk (never the root or a folder holding the board), a gate the report shows passed, a test its specs list that exists |
+| `phase-evidence` | BRD-10 | each phase the impact implies, with evidence: a file in the repository (never the root or a folder holding the board), a gate the report shows passed, a test its specs list that exists |
 | `rule-id-coverage`, `case-test-link` | BRD-4, DLV-16, DLV-17 | every done task's last delivery, against that task — and the report being produced |
 
-A capture (`.board/evidence/T-n/`) is not versioned (`HRN-60`): `task-shape`
-and `phase-evidence` look for it on the disk. In a clone, where the task's
-folder is not there at all, the record of the last commit is taken for it.
+A capture is versioned with its task, in `.board/evidence/T-n/` (`HRN-60`), so
+the board shows it to everyone after the merge.
 
 An exception of `turystack.exceptions` that keeps nothing is a finding, unless
 the gate read only what changed (`no-bypass`, `contract-delta`,
@@ -237,7 +236,7 @@ holds a `.tsx` or a Vite/Next config, backend otherwise.
 | `config-at-root` | PRJ-9, STR-7 | a `*.config.*`, `*.setup.*` or `*.global.*` below its package root; a `src/test/` or `src/tests/` folder (a Gradle module's own `src/test/` is accepted) |
 | `api-source-shape` | PRJ-23 | the `src/` of every `apps/<api>` with an `app.module.ts`: a file at its root other than `main.ts` and `app.module.ts`; in `app.module.ts`, a `controllers` key or a `<Name>Module.<method>(…)` call that takes options (comments and strings aside); a file straight in `modules/`, or a folder there other than `domains/`, `platform/` and `audiences/`; a file straight in `contract/` other than `contract.ts`, `design.ts` and `openapi.ts`, or a folder there other than `impact/`, `fields/`, `routes/`, `document/`, `mocks/` and `tests/`; a test of `contract/tests/` whose file is elsewhere in `src/`. A folder that is not there passes, and the other folders of `src/` are not judged |
 | `env-example-versioned` | PRJ-24 | every `apps/<app>` with a `config.schema.ts` has a `.env.example`, its own or the root's, on the list of files git versions or is about to; one that is only on the disk is named with the `.gitignore` line it lacks. Presence alone: no `.env*` is ever opened |
-| `proof-not-versioned` | HRN-60 | a file under `evidence/` or `.board/evidence/` at the root, and a `COBERTURA.md`, `COVERAGE.md` or `FORA.md` anywhere, that git versions or is about to; one finding per capture folder. Outside a repository, what the root `.gitignore` covers passes |
+| `proof-not-versioned` | HRN-60 | a file under `evidence/` at the root (`.board/evidence/` passes), and a `COBERTURA.md`, `COVERAGE.md` or `FORA.md` anywhere, that git versions or is about to; one finding for the whole folder. Outside a repository, what the root `.gitignore` covers passes |
 | `controller-folder` | CTL-10, TST-9 | a `*.controller.ts` under a `controllers/` tree not in a folder of its own name; any other file of an `apps/*/src/controllers/` tree — a controller folder holds only `<resource>.controller.ts` and `<resource>.controller.contract.ts` (the E2E is the app's `e2e/`, an audience helper the domain's); a controller unit test (`.controller.test.ts`, `.controller.unit.test.ts`, `.spec.ts`) |
 | `controller-contract-mirror` | CTL-11, CTL-12 | `z.` or a `zod` import in an `apps/*/src/controllers/**` controller; a controller with no `<resource>.controller.contract.ts` beside it, and a route contract with no controller beside it |
 | `audience-imports` | CTL-16 | a file of `apps/*/src/controllers/<audience>/` reaching a file of another audience's folder of the same app — `import … from`, `export … from`, `import()`, `require()`, through the `@/` alias or a relative path; a comment or a string naming one is not read |
