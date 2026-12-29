@@ -7,7 +7,10 @@ import {
 	declaredExceptions,
 } from '@/checks/declared-exceptions.js'
 
-function contextWith(exceptions: unknown): CheckContext {
+function contextWith(
+	exceptions: unknown,
+	others: readonly string[] = [],
+): CheckContext {
 	const files: Record<string, string> = {
 		'package.json': JSON.stringify({
 			turystack: {
@@ -18,7 +21,10 @@ function contextWith(exceptions: unknown): CheckContext {
 
 	return {
 		changed: Object.keys(files),
-		files: Object.keys(files),
+		files: [
+			...Object.keys(files),
+			...others,
+		],
 		async read(file: string) {
 			return files[file] ?? ''
 		},
@@ -86,6 +92,74 @@ describe('turystack.exceptions', () => {
 
 		expect(result.state).toBe('fail')
 		expect(result.violations[0]?.message).toContain('outlived')
+	})
+
+	it.each([
+		[
+			'the file was not read',
+			[
+				'domains/billing/src/index.ts',
+			],
+			'pass',
+		],
+		[
+			'one file under the folder was not read',
+			[
+				SEQUENCE_FILE,
+			],
+			'pass',
+		],
+		[
+			'everything under the path was read',
+			[
+				SEQUENCE_FILE,
+				`${SEQUENCE.path}/index.ts`,
+			],
+			'fail',
+		],
+	])(
+		'of a check that reads only what changed, when %s',
+		async (_, onlyRead, state) => {
+			const declared = await declaredExceptions(
+				contextWith(
+					[
+						SEQUENCE,
+					],
+					[
+						SEQUENCE_FILE,
+						`${SEQUENCE.path}/index.ts`,
+					],
+				),
+			)
+			const result = applyExceptions(
+				{
+					...resultWith(),
+					onlyRead,
+				},
+				declared,
+				'EVT-9',
+			)
+
+			expect(result.state).toBe(state)
+			expect(result).not.toHaveProperty('onlyRead')
+		},
+	)
+
+	it('reports the entry of a file the project no longer has, read or not', async () => {
+		const result = applyExceptions(
+			{
+				...resultWith(),
+				onlyRead: [],
+			},
+			await declaredExceptions(
+				contextWith([
+					SEQUENCE,
+				]),
+			),
+			'EVT-9',
+		)
+
+		expect(result.state).toBe('fail')
 	})
 
 	it('leaves the gates the entry does not name alone', async () => {

@@ -11,7 +11,8 @@ const LIBRARY_AUDIENCES = [
 
 const MAIN = /^apps\/([^/]+)\/src\/main\.ts$/
 const CONTRACT = /^apps\/([^/]+)\/src\/contract\/contract\.ts$/
-const APP_MODULE = /^apps\/([^/]+)\/src\/app\.module\.ts$/
+const API_SOURCE = /^apps\/[^/]+\/src\/(?!.*\.test\.ts$).+\.ts$/
+const OAUTH_CLIENTS = /\boauthClients\(\{/
 const HARNESS = /^apps\/([^/]+)\/e2e\/support\/harness\.ts$/
 const CATALOGUE = /^domains\/[^/]+\/src\/.*permission\.constants\.ts$/
 const CLIENT_REGISTRY = /^packages\/[^/]+\/src\/clients\.constants\.ts$/
@@ -205,6 +206,26 @@ async function firstOf(
 		: undefined
 }
 
+/** The file that hands the OAuth server its clients: a module of `modules/platform/`, or `app.module.ts` in an older project. */
+async function oauthRegistration(context: CheckContext) {
+	for (const file of context.files) {
+		if (!API_SOURCE.test(file)) {
+			continue
+		}
+
+		const source = await context.read(file)
+
+		if (OAUTH_CLIENTS.test(source)) {
+			return {
+				file,
+				source,
+			}
+		}
+	}
+
+	return undefined
+}
+
 /**
  * `CTL-2` — an audience is one surface, and the repository lists it in
  * several places that nothing ties together: the projects `main.ts` publishes,
@@ -348,7 +369,7 @@ export const audienceLists: Check = {
 				readonly string[],
 			][] = []
 			const enums = await firstOf(context, ENUMS)
-			const appModule = await firstOf(context, APP_MODULE)
+			const oauthModule = await oauthRegistration(context)
 			const harness = await firstOf(context, HARNESS)
 
 			if (enums) {
@@ -360,11 +381,11 @@ export const audienceLists: Check = {
 				])
 			}
 
-			if (appModule) {
-				const origins = entriesAfter(appModule.source, /\boauthClients\(\{/)
+			if (oauthModule) {
+				const origins = entriesAfter(oauthModule.source, OAUTH_CLIENTS)
 
 				lists.push([
-					appModule.file,
+					oauthModule.file,
 					origins ? sorted(origins.keys()) : null,
 					'tells the OAuth server no origin for',
 					withOrigin,

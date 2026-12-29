@@ -29,6 +29,12 @@ export type CheckResult = {
 	state: GateState
 	summary: string
 	violations: Violation[]
+	/**
+	 * The files this run looked at, when the check reads only what changed.
+	 * Absent, it read everything its law covers. An exception on a file it did
+	 * not read is not judged: nothing was found there because nobody looked.
+	 */
+	onlyRead?: readonly string[]
 }
 
 export type Check = {

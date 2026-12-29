@@ -817,6 +817,23 @@ const PAIRS: Record<string, Pair> = {
 		},
 	},
 
+	'api-source-shape': {
+		clean: {
+			'apps/api/src/app.module.ts':
+				'@Module({ imports: [ConsoleAudienceModule, DatabasePlatformModule] })\nexport class AppModule {}',
+			'apps/api/src/contract/contract.ts': '',
+			'apps/api/src/main.ts': '',
+			'apps/api/src/modules/audiences/console.module.ts':
+				'@Module({ controllers: [OrderConsoleController] })\nexport class ConsoleAudienceModule {}',
+		},
+		dirty: {
+			'apps/api/src/app.module.ts':
+				'@Module({ controllers: [OrderConsoleController], imports: [DatabaseModule.register({})] })\nexport class AppModule {}',
+			'apps/api/src/contract/counts.ts': '',
+			'apps/api/src/modules/billing-domain.module.ts': '',
+		},
+	},
+
 	'audience-imports': {
 		clean: {
 			'apps/api/src/controllers/backoffice/iam/password/password.controller.contract.ts':
@@ -2368,6 +2385,16 @@ const PAIRS: Record<string, Pair> = {
 		},
 	},
 
+	'env-example-versioned': {
+		clean: {
+			'.env.example': '',
+			'apps/api/src/config/config.schema.ts': '',
+		},
+		dirty: {
+			'apps/api/src/config/config.schema.ts': '',
+		},
+	},
+
 	'env-names': {
 		clean: {
 			'.env.example': 'PORT=3000\nBUCKET_NAME=media\nPARTNER_KEY=\n',
@@ -3540,6 +3567,15 @@ const PAIRS: Record<string, Pair> = {
 				"export const orderExceptions = createExceptions((e) => e.module('billing', { conflict: ['already_paid'] }))",
 		},
 	},
+
+	'one-native-package': {
+		clean: MOBILE_UI_CLEAN,
+		dirty: {
+			...MOBILE_UI_CLEAN,
+			'android/settings.gradle.kts': '',
+			'packages/mobile-maps/ios/StoreMap/Package.swift': '',
+		},
+	},
 	'operation-called': {
 		clean: {
 			'apps/api/src/controllers/console/invoice.controller.ts':
@@ -3827,6 +3863,17 @@ const PAIRS: Record<string, Pair> = {
 			'apps/web/index.html': '<title>acme · console</title>',
 			'apps/web/src/title.tsx': "export const title = 'acme · console'",
 			'package.json': '{"name":"acme"}',
+		},
+	},
+
+	'proof-not-versioned': {
+		clean: {
+			'.board/reports/T-1/gate-report.json': '{}',
+			'package.json': '{}',
+		},
+		dirty: {
+			'evidence/home.png': '',
+			'packages/mobile-ui/e2e/FORA.md': '',
 		},
 	},
 

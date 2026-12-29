@@ -89,6 +89,84 @@ describe('the registry of gates', () => {
 		])
 	})
 
+	describe('an exception, with only some files changed', () => {
+		const SKIPPED = 'domains/order/src/order.test.ts'
+		const OTHER = 'domains/order/src/order.ts'
+		const LEFT = 'domains/order/src/invoice.test.ts'
+		const statesWith = async (path: string, changed: string[]) => {
+			const { runChecks } = await import('@/checks/registry.js')
+			const context = contextOf({
+				[LEFT]: 'it(',
+				[OTHER]: 'export const order = 1',
+				[SKIPPED]: [
+					'it',
+					"skip('later', () => {})",
+				].join('.'),
+				'package.json': JSON.stringify({
+					turystack: {
+						exceptions: [
+							{
+								gates: [
+									'no-bypass',
+								],
+								path,
+								reason: 'The provider has no sandbox yet.',
+							},
+						],
+					},
+				}),
+			})
+
+			return (
+				await runChecks(
+					{
+						...context,
+						changed,
+					},
+					[
+						'no-bypass',
+					],
+				)
+			).map(({ state }) => state)
+		}
+
+		it('does not call outlived what no-bypass did not read', async () => {
+			expect(
+				await statesWith(SKIPPED, [
+					OTHER,
+				]),
+			).toEqual([
+				'pass',
+			])
+		})
+
+		it('still keeps what it reads', async () => {
+			expect(
+				await statesWith(SKIPPED, [
+					SKIPPED,
+				]),
+			).toEqual([
+				'pass',
+			])
+		})
+
+		it('still reports the one that keeps nothing in a file it read', async () => {
+			expect(
+				await statesWith(LEFT, [
+					LEFT,
+				]),
+			).toEqual([
+				'fail',
+			])
+		})
+
+		it('still reports it when the whole project is read', async () => {
+			expect(await statesWith(LEFT, [])).toEqual([
+				'fail',
+			])
+		})
+	})
+
 	it.each([
 		[
 			'an error',

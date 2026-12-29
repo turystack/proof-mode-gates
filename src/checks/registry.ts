@@ -4,6 +4,7 @@ import { aclCoverage } from '@/checks/acl-coverage.js'
 import { ACTION_DECISION_CHECKS } from '@/checks/action-decisions.js'
 import { actionOutcome } from '@/checks/action-outcome.js'
 import { actionPermission } from '@/checks/action-permission.js'
+import { apiSourceShape } from '@/checks/api-source-shape.js'
 import { noCrossAppImport } from '@/checks/app-boundary.js'
 import { audienceLists } from '@/checks/audience-lists.js'
 import { auditActorFromEnvelope } from '@/checks/audit-actor.js'
@@ -105,6 +106,10 @@ import { USE_CASE_CONTEXT_CHECKS } from '@/checks/use-case-context.js'
 import { useCaseOptions } from '@/checks/use-case-options.js'
 import { utilsHandMade } from '@/checks/utils-hand-made.js'
 import { variablesCamelCase } from '@/checks/variables-camel-case.js'
+import {
+	environmentExampleVersioned,
+	proofNotVersioned,
+} from '@/checks/versioned-files.js'
 import { webhookThroughQueue } from '@/checks/webhook-queue.js'
 import { WORKERS_NAMING_CHECKS } from '@/checks/workers-naming.js'
 import { writeOperationEffects } from '@/checks/write-operation-effects.js'
@@ -115,6 +120,7 @@ export const CHECKS: Check[] = [
 	aclCoverage,
 	actionOutcome,
 	actionPermission,
+	apiSourceShape,
 	audienceLists,
 	auditActorFromEnvelope,
 	axesPublished,
@@ -135,6 +141,7 @@ export const CHECKS: Check[] = [
 	docsReferenceInSync,
 	domainAnatomy,
 	entitySchemaPrefix,
+	environmentExampleVersioned,
 	envNames,
 	eventIdentifierFromFact,
 	findByIdOrThrow,
@@ -152,6 +159,7 @@ export const CHECKS: Check[] = [
 	oneCatalogue,
 	pagePermissionsComplete,
 	pipelineInSync,
+	proofNotVersioned,
 	publishInTransaction,
 	recordPredicateNames,
 	requiredPort,

@@ -7,8 +7,8 @@ import { conclude, lineOf } from '@/checks/conclude.js'
  * the web, read from Swift and Kotlin.
  *
  * "Frontend" names web and mobile. On the web a shared piece fetches nothing
- * (`web-ui-no-request`); on mobile the shared piece is `packages/mobile-ui`
- * (`ios/` SwiftPM, `android/` Gradle, over native-ui) and the hook's twin is
+ * (`web-ui-no-request`); on mobile the shared piece is a component of
+ * `packages/mobile-ui`, the one native package, and the hook's twin is
  * the screen model (`@Observable` in Swift, a `StateFlow` holder in Kotlin):
  * state and derivation, never a request. The request belongs to the screen,
  * through the native-molda client and its server state (`MoldaQuery` /
@@ -18,7 +18,6 @@ import { conclude, lineOf } from '@/checks/conclude.js'
 const SWIFT_OR_KOTLIN = /\.(?:swift|kts?)$/
 const BUILD_OUTPUT =
 	/(?:^|\/)(?:\.build|build|\.gradle|\.kotlin|\.swiftpm|DerivedData|node_modules)\//
-const MANIFEST = /(?:^|\/)(?:Package\.swift|[^/]+\.gradle\.kts)$/
 
 /**
  * Swift and Kotlin with comments and string literals blanked out, line breaks
@@ -249,23 +248,6 @@ const REQUEST_NAMES: Door[] = [
 const KOTLIN_QUALIFIED_NAME = /(?<![\w.])[a-z]\w*(?:\.[A-Za-z_]\w*)+/g
 const KOTLIN_HEADER_LINE = /^[ \t]*(?:import|package)\s.*$/gm
 
-/** What a manifest may not depend on, read with its strings, without comments. */
-const MANIFEST_DOORS: Door[] = [
-	{
-		is: "native-molda's client runtime",
-		pattern: /MoldaRuntime|molda-runtime|com\.turystack\.molda/g,
-	},
-	{
-		is: "native-molda's server state",
-		pattern: /MoldaQuery|molda-query/g,
-	},
-	{
-		is: 'an HTTP client',
-		pattern:
-			/io\.ktor|com\.squareup\.okhttp3|com\.squareup\.retrofit2|Alamofire/g,
-	},
-]
-
 function importsOf(
 	file: string,
 	code: string,
@@ -387,55 +369,35 @@ function requestDoors(
 	return found
 }
 
-function manifestDoors(source: string): Array<{
-	line: number
-	message: string
-}> {
-	const code = codeOf(source, true)
-	const found: Array<{
-		line: number
-		message: string
-	}> = []
-
-	for (const door of MANIFEST_DOORS) {
-		for (const match of code.matchAll(new RegExp(door.pattern))) {
-			found.push({
-				line: lineOf(source, match.index ?? 0),
-				message: `depends on \`${match[0]}\`, ${door.is}`,
-			})
-		}
-	}
-
-	return found
-}
-
-const MOBILE_UI_FILE = /^packages\/mobile-ui\//
+/** An interface piece of the native package: `Components/` on iOS, `components/` on Android. */
+const MOBILE_UI_COMPONENT =
+	/^packages\/mobile-ui\/(?:[^/]+\/)*[Cc]omponents\/(?:[^/]+\/)*[^/]+\.(?:swift|kt)$/
 
 const MOBILE_PROPS_IN_EVENTS_OUT =
-	'@<scope>/mobile-ui fetches nothing: plain fields in (`name`, `email`, never the SDK object), async events out, and the app runs the request through the native-molda client'
+	'a component of packages/mobile-ui fetches nothing: plain fields in (`name`, `email`, never the SDK object), async events out, and the app runs the request through the native-molda client'
 
 /**
- * `STR-10` (mobile) — `packages/mobile-ui` fetches nothing.
+ * `STR-10` (mobile) — an interface piece of `packages/mobile-ui` fetches
+ * nothing.
  *
- * The native twin of `web-ui-no-request`. The package holds the business
- * pieces every native app renders alike, over native-ui; a component takes
- * plain fields (`UserNameSetting(name:email:onSubmit:)`) and hands its writes
- * back as `async` events, on iOS and on Android. One import of native-molda's
- * runtime or server state, of an audience's generated module, or of an HTTP
- * client puts the request back inside the shared piece.
+ * The native twin of `web-ui-no-request`. The package is the one place of
+ * everything the native apps share, the generated clients and the session
+ * included; a component in it takes plain fields
+ * (`UserNameSetting(name:email:onSubmit:)`) and hands its writes back as
+ * `async` events, on iOS and on Android. One import of native-molda's runtime
+ * or server state, of an audience's generated module, or of an HTTP client
+ * puts the request back inside the shared piece.
  *
- * Read across the whole package, both platforms, tests included: every
- * `.swift`, `.kt` and `.kts` outside build output. A source fails on an
- * import of `MoldaRuntime`, `MoldaQuery`, a `<Name>Api` module, Alamofire,
+ * Read in every `.swift` and `.kt` under a `Components/` or `components/`
+ * folder of the package, build output aside. A source fails on an import of
+ * `MoldaRuntime`, `MoldaQuery`, a `<Name>Api` module, Alamofire,
  * `com.turystack.molda…`, Ktor, OkHttp, Retrofit, `java.net.http`, a package
  * with an `api` segment (the generated SDK — never one under a platform or
  * library root such as `com.google.android.gms.common.api`), on a door
  * package written by its full name in Kotlin code (`okhttp3.OkHttpClient()`),
  * on naming `URLSession`, `HttpURLConnection`, an HTTP client or transport,
  * or on reading a URL in one expression (`URL(…).readText()`, `openStream()`,
- * `Data(contentsOf:)`); a manifest (`Package.swift`, `*.gradle.kts`) fails on
- * depending on any of them. Comments are not read; strings are read only in
- * a manifest, where a dependency is a string.
+ * `Data(contentsOf:)`). Comments and strings are not read.
  */
 export const mobileUiNoRequest: Check = {
 	id: 'mobile-ui-no-request',
@@ -444,22 +406,17 @@ export const mobileUiNoRequest: Check = {
 	],
 	async run(context: CheckContext) {
 		const files = context.files.filter((file) => {
-			const inPackage = MOBILE_UI_FILE.test(file)
-			const native = SWIFT_OR_KOTLIN.test(file)
+			const component = MOBILE_UI_COMPONENT.test(file)
 			const output = BUILD_OUTPUT.test(file)
 
-			return inPackage && native && !output
+			return component && !output
 		})
 		const violations: Violation[] = []
 
 		for (const file of files) {
 			const source = await context.read(file)
-			const manifest = MANIFEST.test(file)
-			const doors = manifest
-				? manifestDoors(source)
-				: requestDoors(file, source)
 
-			for (const door of doors) {
+			for (const door of requestDoors(file, source)) {
 				violations.push({
 					file,
 					line: door.line,
@@ -473,7 +430,60 @@ export const mobileUiNoRequest: Check = {
 			'mobile-ui-no-request',
 			violations,
 			files.length,
-			'mobile-ui Swift/Kotlin file(s)',
+			'mobile-ui component file(s)',
+		)
+	},
+}
+
+const NATIVE_PACKAGE = /^packages\/mobile-[^/]+\//
+const ROOT_PLATFORM = /^(?:android|ios)\//
+const APP_PLATFORM = /^apps\/[^/]+\/(?:android|ios)\//
+
+/**
+ * `STR-15` — a project has one native package, `packages/mobile-ui`.
+ *
+ * A package per concern (`mobile-api`, `mobile-session`, `mobile-maps`…) turns
+ * the workspace into a list nobody can place a new file in, and an `android/`
+ * at the root of the repository is a build with no owner. What has to compile
+ * apart is a module inside the package, SwiftPM or Gradle; the Gradle root is
+ * `packages/mobile-ui/android`. One finding per folder.
+ */
+export const oneNativePackage: Check = {
+	id: 'one-native-package',
+	rules: [
+		'STR-15',
+	],
+	run(context: CheckContext) {
+		const files = context.files.filter(
+			(file) =>
+				NATIVE_PACKAGE.test(file) ||
+				ROOT_PLATFORM.test(file) ||
+				APP_PLATFORM.test(file),
+		)
+		const strays = new Set(
+			files.flatMap(
+				(file) =>
+					ROOT_PLATFORM.exec(file)?.[0] ?? NATIVE_PACKAGE.exec(file)?.[0] ?? [],
+			),
+		)
+
+		strays.delete('packages/mobile-ui/')
+
+		const violations: Violation[] = [
+			...strays,
+		].map((folder) => ({
+			file: folder.slice(0, -1),
+			message: folder.startsWith('packages/')
+				? 'a second native package — packages/mobile-ui is the only one: move it there, by feature, as a SwiftPM and Gradle module of its own when it has to compile apart'
+				: 'a native build at the root of the repository — the Gradle root is packages/mobile-ui/android, and an app keeps its own apps/<app>/android and ios',
+			rule: 'STR-15',
+		}))
+
+		return conclude(
+			'one-native-package',
+			violations,
+			files.length,
+			'native file(s)',
 		)
 	},
 }
@@ -520,7 +530,7 @@ const SCREEN_MODEL_CLIENT_NAMES: Door[] = [
 ]
 
 /**
- * What a screen model may import although `mobile-ui` may not: native-molda's
+ * What a screen model may import although a component may not: native-molda's
  * runtime types (`ValidationIssue`, `MoldaError`) and an audience's generated
  * types, because reading them is derivation. Its server state and an HTTP
  * client stay doors.
@@ -596,5 +606,6 @@ export const screenModelNoRequest: Check = {
 
 export const MOBILE_CHECKS: Check[] = [
 	mobileUiNoRequest,
+	oneNativePackage,
 	screenModelNoRequest,
 ]

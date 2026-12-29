@@ -542,13 +542,20 @@ export const noBypass: Check = {
 			}
 		}
 
-		return conclude(
-			'no-bypass',
-			violations,
-			files.length,
-			'file(s)',
-			`${aside(excluded)}${generated > 0 ? ` · ${generated} generated` : ''}`,
-		)
+		return {
+			...conclude(
+				'no-bypass',
+				violations,
+				files.length,
+				'file(s)',
+				`${aside(excluded)}${generated > 0 ? ` · ${generated} generated` : ''}`,
+			),
+			...(changed.size > 0
+				? {
+						onlyRead: context.changed,
+					}
+				: {}),
+		}
 	},
 }
 

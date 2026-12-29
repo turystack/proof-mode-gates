@@ -174,6 +174,7 @@ export const generatedUntouched: Check = {
 
 		return {
 			id: generatedUntouched.id,
+			onlyRead: context.changed,
 			state: violations.length > 0 ? 'fail' : 'pass',
 			summary:
 				violations.length > 0

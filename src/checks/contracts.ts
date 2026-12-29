@@ -187,6 +187,14 @@ export const contractDelta: Check = {
 
 		return {
 			id: contractDelta.id,
+			onlyRead: [
+				...context.changed,
+				...(report
+					? [
+							report,
+						]
+					: []),
+			],
 			state: violations.length > 0 ? 'fail' : 'pass',
 			summary:
 				violations.length > 0

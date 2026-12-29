@@ -65,6 +65,22 @@ describe('gate:audience-lists', () => {
 		expect(result.state).toBe('pass')
 	})
 
+	it('reads the origins in the module that registers the OAuth server, wherever it is', async () => {
+		const found = await findings(
+			project((files) => {
+				files['apps/api/src/modules/platform/oauth.module.ts'] = (
+					files['apps/api/src/app.module.ts'] ?? ''
+				).replace("    checkout: config.get('CHECKOUT_ORIGIN'),\n", '')
+				files['apps/api/src/app.module.ts'] =
+					'@Module({ imports: [OAuthPlatformModule] })\nexport class AppModule {}\n'
+			}),
+		)
+
+		expect(found).toEqual([
+			'apps/api/src/modules/platform/oauth.module.ts: tells the OAuth server no origin for the `checkout` client the registry holds',
+		])
+	})
+
 	it('asks no web origin of an installed app, and still asks its session', async () => {
 		const found = await findings(
 			project((files) => {

@@ -29,6 +29,8 @@ type DeclaredException = {
 
 export type DeclaredExceptions = {
 	entries: DeclaredException[]
+	/** Every file of the project, to tell what a check left unread. */
+	files: readonly string[]
 	problems: string[]
 }
 
@@ -52,6 +54,7 @@ export async function declaredExceptions(
 ): Promise<DeclaredExceptions> {
 	const declared: DeclaredExceptions = {
 		entries: [],
+		files: context.files,
 		problems: [],
 	}
 
@@ -115,9 +118,13 @@ export async function declaredExceptions(
 	return declared
 }
 
-/** One gate's result with its declared exceptions set aside, counted and kept honest. */
+/**
+ * One gate's result with its declared exceptions set aside, counted and kept
+ * honest. An entry outlived what it kept only when this run read everything
+ * under its path: a check that reads what changed says nothing of the rest.
+ */
 export function applyExceptions(
-	result: CheckResult,
+	{ onlyRead, ...result }: CheckResult,
 	declared: DeclaredExceptions,
 	rule: string,
 ): CheckResult {
@@ -133,9 +140,22 @@ export function applyExceptions(
 	const found = result.violations.filter(
 		({ file }) => !entries.some((entry) => isUnder(file, entry.path)),
 	)
+	const wasRead = (entry: DeclaredException) =>
+		onlyRead === undefined ||
+		declared.files.every(
+			(file) => !isUnder(file, entry.path) || onlyRead.includes(file),
+		)
 	const outlived = entries.filter(
-		(entry) => !result.violations.some(({ file }) => isUnder(file, entry.path)),
+		(entry) =>
+			!result.violations.some(({ file }) => isUnder(file, entry.path)) &&
+			wasRead(entry),
 	)
+	const kept = result.violations.length - found.length
+
+	if (kept === 0 && outlived.length === 0) {
+		return result
+	}
+
 	const violations = [
 		...found,
 		...outlived.map((entry) => ({
@@ -144,7 +164,6 @@ export function applyExceptions(
 			rule,
 		})),
 	]
-	const kept = result.violations.length - found.length
 	const aside = kept > 0 ? ` · ${kept} kept by turystack.exceptions` : ''
 
 	return {

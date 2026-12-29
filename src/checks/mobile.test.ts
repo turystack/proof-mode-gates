@@ -5,6 +5,7 @@ import type { CheckContext } from '@/types.js'
 import {
 	codeOf,
 	mobileUiNoRequest,
+	oneNativePackage,
 	screenModelNoRequest,
 } from '@/checks/mobile.js'
 
@@ -57,7 +58,7 @@ describe('codeOf', () => {
 		expect(code).toContain('let kept = 1')
 	})
 
-	it('keeps strings when asked, for a manifest', () => {
+	it('keeps strings when asked', () => {
 		const code = codeOf(
 			'// "molda-query"\nimplementation("molda-runtime")',
 			true,
@@ -172,29 +173,9 @@ describe('gate:mobile-ui-no-request (STR-10, mobile)', () => {
 			'let transport = URLSessionTransport()',
 		],
 		[
-			'a screen model of the package, too',
-			SWIFT_SCREEN_MODEL,
+			'a component at the root of a module, outside a feature',
+			'packages/mobile-ui/ios/StoreMap/Sources/StoreMap/Components/StoreMap.swift',
 			'import MoldaQuery',
-		],
-		[
-			'a test of the package, too',
-			'packages/mobile-ui/ios/Tests/MobileUITests/UserNameSettingTests.swift',
-			'import MoldaRuntime',
-		],
-		[
-			'Package.swift depending on the runtime',
-			'packages/mobile-ui/ios/Package.swift',
-			'let package = Package(name: "MobileUI", dependencies: [.package(path: "../../../native-molda/runtime/swift")], targets: [.target(name: "MobileUI", dependencies: [.product(name: "MoldaRuntime", package: "swift")])])',
-		],
-		[
-			'build.gradle.kts depending on molda-query',
-			'packages/mobile-ui/android/build.gradle.kts',
-			'dependencies { implementation("com.turystack.molda:molda-query") }',
-		],
-		[
-			'build.gradle.kts depending on Ktor',
-			'packages/mobile-ui/android/build.gradle.kts',
-			'dependencies { implementation("io.ktor:ktor-client-core:3.0.0") }',
 		],
 	]
 
@@ -229,14 +210,30 @@ describe('gate:mobile-ui-no-request (STR-10, mobile)', () => {
 		expect(findings).toEqual([])
 	})
 
+	it('leaves the rest of the package free: the clients, the session, the manifests', async () => {
+		const result = await mobileUiNoRequest.run(
+			contextOf({
+				'packages/mobile-ui/android/store-api/build.gradle.kts':
+					'dependencies { implementation("com.turystack.molda:molda-query") }',
+				'packages/mobile-ui/android/store-api/src/main/kotlin/com/acme/store/api/Client.kt':
+					'import io.ktor.client.HttpClient',
+				'packages/mobile-ui/ios/StoreSession/Sources/StoreSession/Session.swift':
+					'import MoldaRuntime\nlet session = URLSession.shared',
+				[KOTLIN_COMPONENT]: 'import com.turystack.nativeui.TuryCard',
+			}),
+		)
+
+		expect(result.state).toBe('pass')
+	})
+
 	it('reads no build output and nothing outside the package', async () => {
 		const result = await mobileUiNoRequest.run(
 			contextOf({
 				'apps/customer/ios/CustomerApp/ProfileScreen.swift':
 					'import MoldaQuery',
-				'packages/mobile-ui/android/build/generated/Client.kt':
+				'packages/mobile-ui/android/build/generated/components/Client.kt':
 					'import io.ktor.client.HttpClient',
-				'packages/mobile-ui/ios/.build/checkouts/Thing.swift':
+				'packages/mobile-ui/ios/.build/checkouts/Components/Thing.swift':
 					'import MoldaRuntime',
 			}),
 		)
@@ -257,6 +254,60 @@ describe('gate:mobile-ui-no-request (STR-10, mobile)', () => {
 				rule: 'STR-10',
 			},
 		])
+	})
+})
+
+describe('gate:one-native-package (STR-15)', () => {
+	const run = (...files: string[]) =>
+		oneNativePackage.run(
+			contextOf(
+				Object.fromEntries(
+					files.map((file) => [
+						file,
+						'',
+					]),
+				),
+			),
+		)
+
+	it('passes one package, its modules and the platforms of each app', async () => {
+		const result = await run(
+			'apps/store/android/app/build.gradle.kts',
+			'apps/store/ios/StoreApp/StoreApp.swift',
+			'packages/mobile-ui/android/settings.gradle.kts',
+			'packages/mobile-ui/e2e/store/sign-in.yaml',
+			'packages/mobile-ui/ios/StoreApi/Package.swift',
+		)
+
+		expect(result.state).toBe('pass')
+	})
+
+	it('reports each other package, and each platform at the root, once', async () => {
+		const result = await run(
+			'android/gradlew',
+			'android/settings.gradle.kts',
+			'ios/Podfile',
+			'packages/mobile-api/ios/StoreApi/Package.swift',
+			'packages/mobile-api/package.json',
+			'packages/mobile-ui/android/mobileui/build.gradle.kts',
+		)
+
+		expect(
+			result.violations.map(({ file, rule }) => `${rule} ${file}`),
+		).toEqual([
+			'STR-15 android',
+			'STR-15 ios',
+			'STR-15 packages/mobile-api',
+		])
+	})
+
+	it('has nothing to read in a project with no native app', async () => {
+		const result = await run(
+			'apps/console/src/main.tsx',
+			'packages/web-ui/a.ts',
+		)
+
+		expect(result.state).toBe('skipped')
 	})
 })
 
