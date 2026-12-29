@@ -1,6 +1,7 @@
 import type { Check, CheckContext, Violation } from '@/types.js'
 
 import { conclude } from '@/checks/conclude.js'
+import { isDatabaseEnums, isDatabaseSchema } from '@/checks/database-files.js'
 import { isContractFile } from '@/checks/project-root.js'
 import { closeOf, scan } from '@/checks/source.js'
 
@@ -16,7 +17,6 @@ const OAUTH_CLIENTS = /\boauthClients\(\{/
 const HARNESS = /^apps\/([^/]+)\/e2e\/support\/harness\.ts$/
 const CATALOGUE = /^domains\/[^/]+\/src\/.*permission\.constants\.ts$/
 const CLIENT_REGISTRY = /^packages\/[^/]+\/src\/clients\.constants\.ts$/
-const ENUMS = /^packages\/[^/]+\/src\/database\.enums\.ts$/
 
 /** The literal object or array that opens right after `opening`, as its bounds. */
 function literalAfter(
@@ -206,6 +206,22 @@ async function firstOf(
 		: undefined
 }
 
+/** The enum file that declares `name`, among as many as the project splits them in. */
+async function enumFileOf(context: CheckContext, name: string) {
+	for (const file of context.files.filter(isDatabaseEnums)) {
+		const source = await context.read(file)
+
+		if (new RegExp(`\\bexport const ${name}\\s*=`).test(source)) {
+			return {
+				file,
+				source,
+			}
+		}
+	}
+
+	return undefined
+}
+
 /** The file that hands the OAuth server its clients: a module of `modules/platform/`, or `app.module.ts` in an older project. */
 async function oauthRegistration(context: CheckContext) {
 	for (const file of context.files) {
@@ -368,7 +384,7 @@ export const audienceLists: Check = {
 				string,
 				readonly string[],
 			][] = []
-			const enums = await firstOf(context, ENUMS)
+			const enums = await enumFileOf(context, 'SESSION_CLIENTS')
 			const oauthModule = await oauthRegistration(context)
 			const harness = await firstOf(context, HARNESS)
 
@@ -379,6 +395,19 @@ export const audienceLists: Check = {
 					'records no session for',
 					registered,
 				])
+			} else {
+				const schema = context.files.find(isDatabaseSchema)
+
+				// The project has tables and its list was not found: a finding, or
+				// the comparison would stop without a word.
+				if (schema) {
+					violations.push({
+						file: schema,
+						message:
+							'no enum file of the database exports SESSION_CLIENTS — the clients a session is recorded for cannot be compared with the registry; declare it in database.enums.ts, or in schema/<domain>.enums.ts',
+						rule: 'CTL-2',
+					})
+				}
 			}
 
 			if (oauthModule) {
@@ -494,7 +523,7 @@ export const audienceLists: Check = {
 				}
 			}
 
-			const enumFile = await firstOf(context, ENUMS)
+			const enumFile = await enumFileOf(context, 'AUDIENCES')
 			const permissionAudiences = enumFile
 				? resolvedStrings(enumFile.source, 'AUDIENCES')
 				: null

@@ -1,6 +1,7 @@
 import type { Check, CheckContext, Violation } from '@/types.js'
 
 import { conclude, lineOf } from '@/checks/conclude.js'
+import { isDatabaseSchema } from '@/checks/database-files.js'
 import { operationKind } from '@/checks/operation-files.js'
 import { isProjectSource, upperFirst } from '@/checks/project-source.js'
 import {
@@ -42,8 +43,8 @@ async function tableKeys(context: CheckContext): Promise<TableKeys> {
 	const keys: TableKeys = new Map()
 	const files = context.files.filter(
 		(file) =>
-			/(?:^|\/)[\w-]+\.schema\.ts$/.test(file) &&
-			/(?:^|\/)database\//.test(file) &&
+			(isDatabaseSchema(file) ||
+				/(?:^|\/)database\/(?:.*\/)?[\w-]+\.schema\.ts$/.test(file)) &&
 			isProjectSource(context, file),
 	)
 

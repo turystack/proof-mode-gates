@@ -318,9 +318,50 @@ describe('seed-i18n-curated · PRJ-18, a seed writes its i18n fields in every co
 		])
 	})
 
+	it('reads the tables of a project that splits its schema by domain', async () => {
+		const files = {
+			'packages/database/src/schema/iam.enums.ts': '',
+			'packages/database/src/schema/iam.ts': SCHEMA,
+		}
+		const right = await seedI18nCurated.run(
+			contextOf({
+				...files,
+				[SEED]: CURATED_SEED,
+			}),
+		)
+		const wrong = await seedI18nCurated.run(
+			contextOf({
+				...files,
+				[SEED]: CURATED_SEED.replace(
+					/await this\.i18nService[\s\S]*?\}\)\n/u,
+					'',
+				),
+			}),
+		)
+
+		expect(right.state).toBe('pass')
+		expect(wrong.violations).toHaveLength(1)
+	})
+
+	it('fails, never skips, when a seed writes tables nobody can find', async () => {
+		const result = await seedI18nCurated.run(
+			contextOf({
+				'packages/database/src/tables/iam.ts': SCHEMA,
+				[SEED]: CURATED_SEED,
+			}),
+		)
+
+		expect(result.state).toBe('fail')
+		expect(result.violations[0]?.message).toContain('cannot be read')
+	})
+
 	it('skips when the schema declares no i18n field', async () => {
 		const result = await seedI18nCurated.run(
 			contextOf({
+				'packages/database/src/database.schema.ts': SCHEMA.replaceAll(
+					'i18nText',
+					'text',
+				),
 				[SEED]: CURATED_SEED,
 			}),
 		)

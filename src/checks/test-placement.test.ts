@@ -354,6 +354,10 @@ describe('isDeclarationOnly · TST-19 · a file with no logic of its own', () =>
 			"import { defineX } from 'x';\nexport default defineX({ a: 1 });",
 		],
 		[
+			'types and nothing else',
+			"import type { A } from 'a'\nexport type B = A\nexport interface C { d?: string }",
+		],
+		[
 			'a one-expression arrow in the data',
 			"import { defineX } from 'x'\nexport const x = defineX({ id: () => randomUUID() })",
 		],
@@ -367,8 +371,8 @@ describe('isDeclarationOnly · TST-19 · a file with no logic of its own', () =>
 			'',
 		],
 		[
-			'types and imports with no define call',
-			"import type { A } from 'a'\nexport type B = A\nexport interface C { d?: string }",
+			'nothing but re-exports',
+			"export * from './a.js'",
 		],
 		[
 			'a define file that also declares a helper function',

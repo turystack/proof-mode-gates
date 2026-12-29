@@ -1,6 +1,7 @@
 import type { Check, CheckContext, Violation } from '@/types.js'
 
 import { conclude, lineOf } from '@/checks/conclude.js'
+import { isDatabaseSchema } from '@/checks/database-files.js'
 import { isProjectSource, isTestFile } from '@/checks/project-source.js'
 import { closeOf, scan } from '@/checks/source.js'
 
@@ -250,8 +251,6 @@ export const seedDataPlacement: Check = {
 	},
 }
 
-const DATABASE_SCHEMA = /(?:^|\/)packages\/[^/]+\/src\/[^/]*\.schema\.ts$/
-
 const TABLE_OPEN =
 	/(?:^|\n)[ \t]+([a-z][a-z0-9_]*)\s*:\s*schema\s*\.\s*table\s*\(/g
 
@@ -367,8 +366,9 @@ export function uncuratedWrites(
  * in every content locale.
  *
  * The table → i18n field map is read from the project's database schema
- * (`packages/<name>/src/*.schema.ts`, every `schema.i18nText(` of a
- * `schema.table(`). In each `domains/<domain>/src/support/<domain>.seed.ts`,
+ * (`packages/<name>/src/*.schema.ts` or `packages/<name>/src/schema/`, every
+ * `schema.i18nText(` of a `schema.table(`); a seed that writes tables in a
+ * project where none is found is a finding. In each `domains/<domain>/src/support/<domain>.seed.ts`,
  * a repository write (`insert`, `insertMany`, `update…`, `upsert…`) whose
  * argument names an i18n field of its table is a finding unless a
  * `writeCuratedTexts('<table>', …, { <field>: … })` in the same seed names
@@ -387,11 +387,18 @@ export const seedI18nCurated: Check = {
 	],
 	async run(context: CheckContext) {
 		const violations: Violation[] = []
-		const schemas = context.files.filter((file) => DATABASE_SCHEMA.test(file))
+		const schemas = context.files.filter(isDatabaseSchema)
 		const i18nFields = new Map<string, string[]>()
+		let tables = 0
 
 		for (const file of schemas) {
-			for (const [table, fields] of i18nFieldsOf(await context.read(file))) {
+			const source = await context.read(file)
+
+			tables += [
+				...scan(source).code.matchAll(TABLE_OPEN),
+			].length
+
+			for (const [table, fields] of i18nFieldsOf(source)) {
 				i18nFields.set(table, fields)
 			}
 		}
@@ -402,6 +409,17 @@ export const seedI18nCurated: Check = {
 
 		for (const file of seeds) {
 			const source = await context.read(file)
+
+			// With no table read, no field is known to be translated: silence here
+			// would be a gate that lost its target, not a seed that is right.
+			if (tables === 0 && source.search(INJECTED_REPOSITORY) !== -1) {
+				violations.push({
+					file,
+					message:
+						'the seed writes tables, and no `schema.table(…)` was found in packages/<name>/src/*.schema.ts or packages/<name>/src/schema/ — which of its fields are translated cannot be read',
+					rule: 'PRJ-18',
+				})
+			}
 
 			for (const write of uncuratedWrites(source, i18nFields)) {
 				violations.push({

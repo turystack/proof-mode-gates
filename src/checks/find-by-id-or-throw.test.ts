@@ -52,6 +52,20 @@ async function findingsIn(body: string) {
 	return violations.length
 }
 
+it.each([
+	SCHEMA,
+	'packages/database/src/schema/billing.ts',
+])('UC-18 · reads the key of a table in %s', async (schema) => {
+	const body = `const order = await this.orderRepository.findFirst({ where: { reference_id: input.order_id } })\n${THROW}`
+	const { violations } = await run({
+		[schema]:
+			"export const tables = defineDatabaseSchema((schema) => ({\n  billing_order: schema.table({\n    reference_id: schema.id('ord'),\n  }),\n}))\n",
+		[USE_CASE]: useCase(body),
+	})
+
+	expect(violations).toHaveLength(1)
+})
+
 describe('UC-18 · a find by id thrown by hand', () => {
 	it.each([
 		[

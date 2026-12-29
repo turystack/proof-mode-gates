@@ -451,8 +451,9 @@ function initializerKind(text: string): 'alias' | 'define' | 'logic' {
  * Whether a business file is declaration-only, and so owes no test of its own
  * (backend `TST-19`): its top level holds nothing but imports and re-exports,
  * type-only declarations (`type`, `interface`, `declare module` / `declare
- * global` augmentations), constants that alias another value, and at least one
- * constant built by a single `define*(…)` call whose arguments are data — no
+ * global` augmentations), constants that alias another value and constants
+ * built by a single `define*(…)` call whose arguments are data, with at least
+ * one type or one such call — no
  * function or class with a body, no statement, no branch. Read from the code,
  * never from the name: `storage.contexts.ts` over `defineStorageContexts`
  * qualifies; the same file with one helper function, an `enum`, a `let`, a
@@ -460,6 +461,7 @@ function initializerKind(text: string): 'alias' | 'define' | 'logic' {
  */
 export function isDeclarationOnly(source: string): boolean {
 	let defines = 0
+	let types = 0
 
 	for (const statement of topLevelStatements(codeOf(source))) {
 		let declaration = statement.replace(/^export\s+/, '')
@@ -484,6 +486,7 @@ export function isDeclarationOnly(source: string): boolean {
 		)
 
 		if (reexport || typeOnly) {
+			types += typeOnly ? 1 : 0
 			continue
 		}
 
@@ -518,7 +521,7 @@ export function isDeclarationOnly(source: string): boolean {
 		}
 	}
 
-	return defines > 0
+	return defines + types > 0
 }
 
 /** A project primitive: an SPA's `src/ui/`, or `packages/web-ui/src/` (`turystack-frontend-primitives`). */

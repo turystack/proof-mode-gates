@@ -228,6 +228,35 @@ describe('gate:audience-lists', () => {
 		])
 	})
 
+	it('finds each list in the enum file of its domain, and says when one is nowhere', async () => {
+		const whole = 'packages/database/src/database.enums.ts'
+		const split = (iam: string, edit: (source: string) => string) =>
+			project((files) => {
+				files['packages/database/src/schema/billing.enums.ts'] =
+					"export const INVOICE_STATUSES = [\n  'open',\n] as const\n"
+				files['packages/database/src/schema/iam.ts'] = ''
+				files[iam] = edit(files[whole] ?? '')
+				delete files[whole]
+			})
+		const iam = 'packages/database/src/schema/iam.enums.ts'
+
+		expect(await findings(split(iam, (source) => source))).toEqual([])
+		expect(
+			await findings(
+				split(iam, (source) => source.replace("  'checkout',\n", '')),
+			),
+		).toContain(
+			`${iam}: records no session for the \`checkout\` client the registry holds`,
+		)
+		expect(
+			(
+				await findings(
+					split('packages/database/src/lists/iam.ts', (source) => source),
+				)
+			).join('\n'),
+		).toContain('no enum file of the database exports SESSION_CLIENTS')
+	})
+
 	it('is skipped, never green, in a repository that keeps none of the lists', async () => {
 		const result = await audienceLists.run(contextOf({}))
 

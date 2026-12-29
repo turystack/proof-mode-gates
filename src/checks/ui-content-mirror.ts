@@ -1,6 +1,7 @@
 import type { Check, CheckContext, Violation } from '@/types.js'
 
 import { conclude, lineOf } from '@/checks/conclude.js'
+import { isDatabaseSchema } from '@/checks/database-files.js'
 import { isTestFile } from '@/checks/project-source.js'
 import { i18nFieldsOf } from '@/checks/seed-data.js'
 import { closeOf, objectEntries, scan } from '@/checks/source.js'
@@ -39,8 +40,6 @@ import { closeOf, objectEntries, scan } from '@/checks/source.js'
 
 const SEED_DATA =
 	/^(?:.*\/)?domains\/([^/]+)\/src\/support\/[^/]+\.seed\.data\.ts$/
-
-const DATABASE_SCHEMA = /(?:^|\/)packages\/[^/]+\/src\/[^/]*\.schema\.ts$/
 
 const UI_CATALOGUE =
 	/^(?:.*\/)?(?:apps|packages)\/[^/]+\/src\/(?:i18n\/.+|support\/test\/messages)\.tsx?$/
@@ -382,7 +381,7 @@ export const uiContentMirror: Check = {
 		'TXT-10',
 	],
 	async run(context: CheckContext) {
-		const schemas = context.files.filter((file) => DATABASE_SCHEMA.test(file))
+		const schemas = context.files.filter(isDatabaseSchema)
 		const i18nFields = new Set<string>()
 
 		for (const file of schemas) {
