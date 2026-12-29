@@ -769,6 +769,10 @@ const E2E_CONFIGS = [
 		required: true,
 	},
 	{
+		file: 'vitest.e2e.smoke.config.ts',
+		required: false,
+	},
+	{
 		file: 'vitest.smoke.config.ts',
 		required: false,
 	},
@@ -874,7 +878,8 @@ async function e2eConfigProblems(
  * `contract.ts`:
  *
  * - every E2E config of the API (`vitest.e2e.config.ts`,
- *   `vitest.smoke.config.ts`, `vitest.e2e.full.config.ts`) passes
+ *   `vitest.e2e.smoke.config.ts`, `vitest.smoke.config.ts`,
+ *   `vitest.e2e.full.config.ts`) passes
  *   `contract: './src/contract.ts'` to `e2eConfig` — the local one exists;
  * - a `defineRoute` states its method and path as literals, so this reading can
  *   see it. Its audience may be a variable, for the routes every audience

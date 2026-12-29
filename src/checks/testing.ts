@@ -925,7 +925,7 @@ export const controllerEndToEnd = mirroredCoverage({
 /** The most cases a controller's E2E holds: its life, another tenant, money or a provider. */
 const CONTROLLER_CASES = 6
 const CASE =
-	/^[ \t]*(?:it|test|smoke)(?:\s*\.\s*\w+(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?)*\s*\(/gm
+	/^[ \t]*(?:it|test|smoke|localOnly)(?:\s*\.\s*\w+(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?)*\s*\(/gm
 const ACCESS_REFUSAL = /['"`](?:access\.forbidden|auth\.unauthorized)['"`]/
 
 /**

@@ -26,7 +26,8 @@ import { conclude, lineOf } from '@/checks/conclude.js'
  *    catalogued nor declared — by any `config.schema.ts`, or, for an app or
  *    package, by its own `src/env.d.ts` / `src/vite-env.d.ts` `ImportMetaEnv`
  *    or its zod env file `src/env.ts` / `src/lib/env.ts`; or by the
- *    `publicKeys` of a site in the infra (see {@link publicKeyNames});
+ *    `publicKeys` of a site in the infra (see {@link publicKeyNames}); or, for
+ *    the root's, read by a script of the root (see {@link scriptReads});
  * 3. a `config.schema.ts` key that is catalogued and written by hand instead
  *    of taken through `envSchema(...)` (an origin: through `ORIGIN_SCHEMA`);
  * 4. an uncatalogued name where infra or the pipeline names a variable — they
@@ -859,7 +860,9 @@ export function workflowNames(source: string): WorkflowName[] {
  * GitHub's own names and the ones its actions read, which no catalog spells:
  * `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`, `CI`, `NODE_AUTH_TOKEN` (what
  * `actions/setup-node` hands npm), `GH_TOKEN` as a step's variable (what the
- * `gh` command reads), and the `NPM_TOKEN` / `GITHUB_TOKEN` secrets.
+ * `gh` command reads), and the `NPM_TOKEN` / `GITHUB_TOKEN` secrets. And
+ * `NOTICE_*` as a step's variable: what `@turystack/pipeline` hands its own
+ * `notify` command, which no app reads.
  */
 function isGithubOwn(found: WorkflowName): boolean {
 	const runnerVariable = /^(?:GITHUB|RUNNER|ACTIONS)_/.test(found.name)
@@ -868,7 +871,8 @@ function isGithubOwn(found: WorkflowName): boolean {
 		runnerVariable ||
 		found.name === 'CI' ||
 		found.name === 'NODE_AUTH_TOKEN' ||
-		(found.kind === 'env' && found.name === 'GH_TOKEN') ||
+		(found.kind === 'env' &&
+			(found.name === 'GH_TOKEN' || found.name.startsWith('NOTICE_'))) ||
 		(found.kind === 'secrets' &&
 			(found.name === 'NPM_TOKEN' || found.name === 'GITHUB_TOKEN'))
 	)
@@ -932,6 +936,39 @@ function isProgram(file: string): boolean {
 	}
 
 	return isSource(file)
+}
+
+/** A program of the repository itself: `scripts/mobile/generate.ts`, `scripts/setup.sh`. */
+function isRootScript(file: string): boolean {
+	return /^scripts\/.+\.(?:[cm]?[jt]s|sh)$/.test(file)
+}
+
+/**
+ * Whether a root script reads a variable: `process.env.X`, `env.X`,
+ * `env['X']`, `const { X } = process.env`, and `$X` / `${X}` in a shell
+ * script. A name in a comment or in a message reads nothing.
+ */
+export function scriptReads(
+	file: string,
+	source: string,
+	name: string,
+): boolean {
+	if (file.endsWith('.sh')) {
+		return new RegExp(`\\$\\{?${name}\\b`).test(
+			source.replace(/^\s*#.*$/gm, ''),
+		)
+	}
+
+	const code = mask(source)
+
+	return (
+		new RegExp(
+			`\\benv\\s*(?:\\?\\.)?\\s*(?:\\.\\s*${name}\\b|\\[\\s*['"]${name}['"]\\s*\\])`,
+		).test(code) ||
+		new RegExp(
+			`\\{[^{}]*\\b${name}\\b[^{}]*\\}\\s*=\\s*(?:process\\s*\\.\\s*)?env\\b`,
+		).test(code)
+	)
 }
 
 /** `apps/<x>` or `packages/<x>`, for a file inside one. */
@@ -1252,6 +1289,18 @@ export const envNames: Check = {
 			return keys
 		}
 
+		const readByRootScript = async (name: string) => {
+			for (const file of context.files.filter(isRootScript)) {
+				const reads = scriptReads(file, await context.read(file), name)
+
+				if (reads) {
+					return true
+				}
+			}
+
+			return false
+		}
+
 		for (const file of dotenvs) {
 			const example = base(file) === '.env.example'
 			const owner = ownerOf(file)
@@ -1286,6 +1335,14 @@ export const envNames: Check = {
 
 				if (declaredInSchema) {
 					continue
+				}
+
+				if (file === '.env.example') {
+					const read = await readByRootScript(found.name)
+
+					if (read) {
+						continue
+					}
 				}
 
 				if (owner) {

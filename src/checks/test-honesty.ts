@@ -51,8 +51,8 @@ const CONDITIONAL =
  * database green, and so do its other spellings: `ready ? describe :
  * describe.skip`, `context.skip()`, an `if (!process.env.…) return` in the
  * case. Only the machine's own kind (`process.platform`, `process.arch`) is a
- * reason, never beside a variable of the environment, and `smoke.runIf(outsideProduction())` is the
- * stage's rule, not a skip.
+ * reason, never beside a variable of the environment, and `smoke.runIf(outsideProduction())` and
+ * `localOnly(…)` are the target's rule, not a skip.
  */
 export const noSilentSkip: Check = {
 	id: 'no-silent-skip',
@@ -103,7 +103,7 @@ export const noSilentSkip: Check = {
 }
 
 const TEST_CASE =
-	/\b(?:it|test|smoke)\s*(?:\.\s*(?:only|concurrent|sequential)\s*)?(?:\.\s*(each|for|runIf|skipIf)\s*)?\(/g
+	/\b(?:it|test|smoke|localOnly)\s*(?:\.\s*(?:only|concurrent|sequential)\s*)?(?:\.\s*(each|for|runIf|skipIf)\s*)?\(/g
 const FAKED_FAILURE =
 	/\.\s*(?:mockRejectedValue(?:Once)?|mockImplementation(?:Once)?)\s*\(/g
 /** What shows the failure was met: a call asserted, or the refusal itself. */

@@ -289,6 +289,46 @@ describe('gate:env-names · ARC-TOP-8 findings', () => {
 		])
 	})
 
+	it('2 · accepts a key of the root that a root script reads, and only the root one', async () => {
+		const files = {
+			'.env.example': 'MOBILE_TEAM=\nMOBILE_KEYSTORE=\nMOBILE_ALIAS=\n',
+			'scripts/mobile/generate.ts':
+				"const { MOBILE_TEAM } = process.env\nconst keystore = process.env['MOBILE_KEYSTORE']",
+			'scripts/mobile/sign.sh': '# signs\necho "$MOBILE_ALIAS"\n',
+			[CONSOLE]: '{}',
+			[SCHEMA]: CLEAN_SCHEMA,
+		}
+
+		expect(await findings(files)).toEqual([])
+		expect(
+			await findings({
+				...files,
+				'.env.example': 'MOBILE_OTHER=\n',
+				'packages/mailer/.env.example': 'MOBILE_TEAM=\n',
+				'scripts/mobile/sign.sh': '# MOBILE_OTHER, $MOBILE_OTHER\n',
+			}),
+		).toEqual([
+			expect.stringMatching(/^\.env\.example:1 MOBILE_OTHER is not in/),
+			expect.stringMatching(
+				/^packages\/mailer\/\.env\.example:1 MOBILE_TEAM is not in/,
+			),
+		])
+	})
+
+	it('4 · workflows: `NOTICE_*` is what the pipeline hands its own command, never a secret', async () => {
+		expect(
+			(
+				await findings({
+					'.github/workflows/main.yml':
+						'jobs:\n  notify:\n    steps:\n      - env:\n          NOTICE_AUTHOR: ${{ github.actor }}\n          OTHER: ${{ secrets.NOTICE_AUTHOR }}\n',
+				})
+			).map((finding) => finding.split(' is ')[0]),
+		).toEqual([
+			'.github/workflows/main.yml:6 OTHER',
+			'.github/workflows/main.yml:6 NOTICE_AUTHOR',
+		])
+	})
+
 	it('2 · accepts a key a site of the infra serves on /config.json', async () => {
 		const files = {
 			'apps/console/.env.example': 'MAPS_BROWSER_KEY=\n',

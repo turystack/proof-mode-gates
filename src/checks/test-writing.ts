@@ -118,8 +118,8 @@ export const noStructureTest: Check = {
 	},
 }
 
-/** Where an `it`, a `test` or a `smoke` is named, never as a member (`/x/.test(…)`). */
-const TEST_CALL = /(?<![\w$.])(?:it|test|smoke)(?![\w$])/g
+/** Where an `it`, a `test`, a `smoke` or a `localOnly` is named, never as a member (`/x/.test(…)`). */
+const TEST_CALL = /(?<![\w$.])(?:it|test|smoke|localOnly)(?![\w$])/g
 const MODIFIER = /^\.\s*[A-Za-z_$][\w$]*/
 
 /**
