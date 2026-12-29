@@ -160,7 +160,7 @@ describe('messages-match-base · the web catalogues', () => {
 
 		expect(result.state).toBe('fail')
 		expect(result.violations[0]?.message).toMatch(
-			/no API with node_modules\/\.bin\/tsx/u,
+			/no backend app with node_modules\/\.bin\/tsx/u,
 		)
 	})
 })
@@ -616,6 +616,33 @@ describe('messages-match-base · what cannot be checked', () => {
 			{
 				file: 'apps/api/src/i18n/index.ts',
 				message: expect.stringContaining('pt-br leaves iam.title empty'),
+				rule: 'TST-14',
+			},
+		])
+	})
+
+	it('reads the catalogue of the workers, who send the messages, through the tsx of the API', async () => {
+		const root = projectRunning(
+			`case "$PWD" in */workers) echo '{"problems":{"fr":[{"key":"iam.title","kind":"empty"}]}}' ;; *) echo '{"problems":{}}' ;; esac`,
+		)
+
+		mkdirSync(join(root, 'apps', 'workers'), {
+			recursive: true,
+		})
+
+		const result = await messagesMatchBase.run(
+			contextOf(root, {
+				...MESSAGES,
+				'apps/workers/src/i18n/index.ts': "export const baseLocale = 'en'",
+				'apps/workers/src/workers.module.ts':
+					'export const AppWorkersModule = 1',
+			}),
+		)
+
+		expect(result.violations).toEqual([
+			{
+				file: 'apps/workers/src/i18n/index.ts',
+				message: expect.stringContaining('fr leaves iam.title empty'),
 				rule: 'TST-14',
 			},
 		])

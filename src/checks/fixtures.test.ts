@@ -822,6 +822,7 @@ const PAIRS: Record<string, Pair> = {
 			'apps/api/src/app.module.ts':
 				'@Module({ imports: [ConsoleAudienceModule, DatabasePlatformModule] })\nexport class AppModule {}',
 			'apps/api/src/contract/contract.ts': '',
+			'apps/api/src/i18n/index.ts': '',
 			'apps/api/src/main.ts': '',
 			'apps/api/src/modules/audiences/console.module.ts':
 				'@Module({ controllers: [OrderConsoleController] })\nexport class ConsoleAudienceModule {}',

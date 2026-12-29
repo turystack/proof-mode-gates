@@ -29,6 +29,11 @@ const API_CONTRACT = /^(apps\/[^/]+)\/src\/(contract(?:\/contract)?\.ts)$/
 const E2E_FOLDER = 'e2e'
 const EXEMPTIONS = 'e2e/scenarios.exempt.ts'
 const API_MESSAGES = /^(apps\/[^/]+)\/src\/i18n\/index\.ts$/
+/** What makes an app a backend one: the API's root module, or the workers'. */
+const BACKEND_MODULES = [
+	'src/app.module.ts',
+	'src/workers.module.ts',
+]
 const E2E_TEST = /\.e2e\.test\.ts$/
 
 type Execution = {
@@ -41,10 +46,11 @@ function runTsx(
 	directory: string,
 	script: string,
 	input: string,
+	binary = join(directory, TSX),
 ): Promise<Execution> {
 	return new Promise((resolve) => {
 		const child = execFile(
-			join(directory, TSX),
+			binary,
 			[
 				'--eval',
 				script,
@@ -683,7 +689,7 @@ function problemMessage(locale: string, problem: unknown): string {
 
 /**
  * `TST-14` — what checks a catalogue is a gate, not a test: every locale of
- * a backend app's messages, and of each web app's namespaces, matches its
+ * a backend app's messages — the workers', which send them, and the API's — and of each web app's namespaces, matches its
  * base locale — the placeholders, plural forms and valid ICU that `tsc`
  * cannot read; the keys are `tsc`'s (`satisfies LocaleMessages<typeof
  * base>`) — and no message of any locale, the base's included, is empty
@@ -696,15 +702,19 @@ export const messagesMatchBase: Check = {
 	],
 	async run(context: CheckContext) {
 		const apis = apisWith(context, API_MESSAGES).filter((api) =>
-			context.files.includes(`${api}/src/app.module.ts`),
+			BACKEND_MODULES.some((file) => context.files.includes(`${api}/${file}`)),
 		)
 		const violations: Violation[] = []
+		const runner = apis.find((api) =>
+			existsSync(join(context.workingDirectory, api, TSX)),
+		)
 
 		for (const api of apis) {
 			const directory = join(context.workingDirectory, api)
 			const file = `${api}/src/i18n/index.ts`
 
-			if (!existsSync(join(directory, TSX))) {
+			// The workers have no `tsx` of their own: the API's reads their folder.
+			if (!runner) {
 				violations.push({
 					file,
 					message: `${api} has no ${TSX}: install the repository (pnpm install) so the catalogue can be checked`,
@@ -713,7 +723,12 @@ export const messagesMatchBase: Check = {
 				continue
 			}
 
-			const execution = await runTsx(directory, MESSAGES_SCRIPT, '')
+			const execution = await runTsx(
+				directory,
+				MESSAGES_SCRIPT,
+				'',
+				join(context.workingDirectory, runner, TSX),
+			)
 			const answer = answerOf<{
 				problems: Record<string, unknown[]>
 			}>(execution)
@@ -739,15 +754,12 @@ export const messagesMatchBase: Check = {
 		}
 
 		const pairs = await webMessagesPairs(context)
-		const runner = apis.find((api) =>
-			existsSync(join(context.workingDirectory, api, TSX)),
-		)
 		const webApps = new Set(pairs.map((pair) => pair.app))
 
 		if (pairs.length > 0 && !runner) {
 			violations.push({
 				file: `${pairs[0]?.app}/src/i18n/index.ts`,
-				message: `no API with ${TSX} to run the web catalogues through: install the repository (pnpm install) so they can be checked`,
+				message: `no backend app with ${TSX} to run the web catalogues through: install the repository (pnpm install) so they can be checked`,
 				rule: 'TST-14',
 			})
 		}

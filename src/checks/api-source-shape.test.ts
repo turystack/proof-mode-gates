@@ -150,4 +150,15 @@ describe('gate:api-source-shape (PRJ-23)', () => {
 			'app.module.ts:5',
 		])
 	})
+
+	it('refuses a text in the API, which only resolves the locale', async () => {
+		expect(
+			await found({
+				'apps/api/src/i18n/en/iam/index.ts': '',
+				'apps/api/src/i18n/index.ts': '',
+			}),
+		).toEqual([
+			'i18n/en',
+		])
+	})
 })

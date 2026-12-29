@@ -81,6 +81,17 @@ function misplacedIn(source: string, files: readonly string[]): Violation[] {
 			continue
 		}
 
+		if (folder === 'i18n') {
+			if (child !== 'index.ts') {
+				report(
+					`i18n/${child}`,
+					'an API writes no text to a person — i18n/ holds index.ts alone, the list of locales; the words of an e-mail or a push go to apps/workers/src/i18n/, which translates and sends them',
+				)
+			}
+
+			continue
+		}
+
 		if (folder !== 'contract') {
 			continue
 		}
