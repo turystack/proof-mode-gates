@@ -433,7 +433,7 @@ const DYNAMIC_IMPORT = /(?<!\btypeof\s+)\bimport\s*\(\s*(?=['"`])/g
 const RE_EXPORT = /\bexport\s+(?!type\b)(?:\*|\{)[^;]*?\bfrom\s*(?=['"])/g
 
 /** Every module a file runs, a type-only import aside. */
-function modulesRunBy(scanned: Scanned, source: string): string[] {
+export function modulesRunBy(scanned: Scanned, source: string): string[] {
 	const { code, literals } = scanned
 	const modules = importsOf(source, scanned)
 		.filter(({ typeOnly }) => !typeOnly)

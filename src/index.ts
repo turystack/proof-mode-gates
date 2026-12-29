@@ -46,6 +46,8 @@ export {
 	NOT_BUSINESS,
 	scopeEntryOf,
 } from '@/business-scope.js'
+export type { ChangeBase, RunScope } from '@/change-scope.js'
+export { changeBase, runScope } from '@/change-scope.js'
 export type { ContractChanges } from '@/contract-freeze.js'
 export { contractChanges, defaultBranch } from '@/contract-freeze.js'
 export {

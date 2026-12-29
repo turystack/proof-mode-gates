@@ -1,5 +1,9 @@
-/** What a gate concluded. `pending` is deliberate: see {@link CheckResult}. */
-export type GateState = 'pass' | 'fail' | 'warn' | 'skipped' | 'pending'
+/**
+ * What a gate concluded. `pending` is deliberate: see {@link CheckResult}. A
+ * rung is `n/a` when the change gives it nothing to prove, and `skipped` when it
+ * had something and did not run.
+ */
+export type GateState = 'pass' | 'fail' | 'warn' | 'skipped' | 'pending' | 'n/a'
 
 /** The five kinds of binding a law can name. */
 export type GateKind = 'biome' | 'grit' | 'gate' | 'test' | 'manual'

@@ -6,6 +6,13 @@ import { promisify } from 'node:util'
 
 import { boardCover } from '@/board-cover.js'
 import { impactOf } from '@/board-model.js'
+import {
+	changeBase,
+	type RunScope,
+	runScope,
+	scopeNotes,
+	scopeRecord,
+} from '@/change-scope.js'
 import { LADDER } from '@/ladder.js'
 import { load, mark, recordFailure, save } from '@/ledger.js'
 import type { NextRow } from '@/next.js'
@@ -13,8 +20,8 @@ import { LEDGER_FILE, next, notBootstrapped } from '@/next.js'
 import { runPart } from '@/part-report.js'
 import type { GateReport } from '@/report.js'
 import { emit, summaryLine, type VerdictOptions } from '@/report.js'
-import { runLadder } from '@/run.js'
-import { runCommand } from '@/run-commands.js'
+import { describeRung, runLadder } from '@/run.js'
+import { changedFiles, runCommand } from '@/run-commands.js'
 import { skillCommand } from '@/skill.js'
 import { hashOfAll, specHashesFor } from '@/spec-hash.js'
 import type { CheckContext, CheckResult, RungResult } from '@/types.js'
@@ -40,15 +47,18 @@ const run = promisify(execFile)
 const HELP = `turystack-proof
 
 Usage:
-  turystack-proof run [--out <dir>]      the whole ladder, in order, then the report
+  turystack-proof run [--out <dir>]      the ladder, in order, on what changed since
+                                         the base and what depends on it, then the
+                                         report; the whole project is the pipeline's
   turystack-proof run --task T-n --part <part>
                                          only the gates of one part of a delivery
                                          (contract, frontend-draft, backend,
                                          frontend, e2e), into reports/T-n/<part>.json;
                                          --task T-2,T-3 runs them once and writes
                                          a report for each, red if any is red
-  turystack-proof run --dry-run          the rungs it would run, and on what - runs
-                                         nothing; with --part, its rungs and gates
+  turystack-proof run --dry-run          each rung, with the files or packages it
+                                         would read - runs nothing; with --part,
+                                         its rungs and gates
   turystack-proof next [--json]          what is open, and why - no LLM
   turystack-proof next --markdown        the same, as a digest to paste or pipe
   turystack-proof structure [--json]     only the structural checks
@@ -123,7 +133,9 @@ agent (${RUNS_DIRECTORY}/<id>/run.json, turystack-harness 05-implementation.md):
           commissioner certifier
 
 Options:
-  --baseline <ref>   what "changed" is measured against (default: origin/main)
+  --base <ref>       what "changed" is measured from. run: where the task's run
+                     left its base, else where the branch left main, the files
+                     not committed included; the others: origin/main
   --only <a,b>       run only these structural checks
   --pm <manager>     package manager used to run the scripts (default: pnpm)
   --declared <a,b>   gate: bindings a skill declares, so unimplemented ones
@@ -156,7 +168,7 @@ async function git(workingDirectory: string, args: string[]): Promise<string> {
 
 async function buildContext(
 	workingDirectory: string,
-	baseline: string,
+	readChanged: () => Promise<string[]>,
 ): Promise<CheckContext> {
 	// Tracked **and** untracked-but-not-ignored. `ls-files` alone hides exactly
 	// the files a gate exists for: the ones just written. A new component with
@@ -168,11 +180,6 @@ async function buildContext(
 		'--cached',
 		'--others',
 		'--exclude-standard',
-	])
-	const diff = await git(workingDirectory, [
-		'diff',
-		'--name-only',
-		`${baseline}...HEAD`,
 	])
 	// A file deleted in the working tree is still in the index until the
 	// deletion is committed. It is not there to read, and reading it as an
@@ -234,7 +241,7 @@ async function buildContext(
 				}
 			: {}),
 		blueprint: resolveBlueprint(workingDirectory),
-		changed: diff.split('\n').filter(Boolean),
+		changed: (await readChanged()).filter((file) => !isUnwalked(file)),
 		files,
 		async read(file: string) {
 			const cached = cache.get(file)
@@ -473,14 +480,52 @@ export async function command(
 		return
 	}
 
-	const baseline = readOption(args, '--baseline', 'origin/main')
+	const name = args[0]
+	const taskIds = args.includes('--task')
+		? [
+				...new Set(readOption(args, '--task', '').split(',').filter(Boolean)),
+			]
+		: []
+	const base =
+		name === 'run'
+			? await changeBase(workingDirectory, {
+					given: readOption(args, '--base', ''),
+					tasks: taskIds,
+				})
+			: undefined
+
+	// Without a base nothing says what changed, and reading everything instead is
+	// what no agent does.
+	if (name === 'run' && !base) {
+		throw new Error(
+			'nothing says what changed: git finds no base here — name the commit the work starts from with --base',
+		)
+	}
+
 	const hasOnly = args.includes('--only')
 	const only = hasOnly
 		? readOption(args, '--only', '').split(',').filter(Boolean)
 		: undefined
 
-	const context = await buildContext(workingDirectory, baseline)
-	const name = args[0]
+	const context = await buildContext(workingDirectory, async () => {
+		if (base) {
+			return (await changedFiles(workingDirectory, base.sha)) ?? []
+		}
+
+		const committed = await git(workingDirectory, [
+			'diff',
+			'--name-only',
+			`${readOption(args, '--base', 'origin/main')}...HEAD`,
+		])
+
+		return committed.split('\n').filter(Boolean)
+	})
+
+	if (base && context.changed.length === 0) {
+		throw new Error(
+			`nothing changed since ${base.from}, so there is nothing to prove`,
+		)
+	}
 
 	if (name === 'board-cover') {
 		process.exitCode = await boardCover(
@@ -575,20 +620,17 @@ export async function command(
 		)
 	}
 
-	if (name === 'run' && args.includes('--part')) {
+	if (base && args.includes('--part')) {
 		if (only) {
 			throw new Error(
 				'--part runs every gate of the part — --only would call a part green on some of them',
 			)
 		}
 
-		const ids = [
-			...new Set(readOption(args, '--task', '').split(',').filter(Boolean)),
-		]
 		const found = await readBoard(context)
 		const asked =
-			ids.length > 0
-				? ids
+			taskIds.length > 0
+				? taskIds
 				: [
 						'',
 					]
@@ -601,6 +643,7 @@ export async function command(
 			})),
 			readOption(args, '--part', ''),
 			{
+				base,
 				checkIds: CHECKS.map((check) => check.id),
 				checks: () => runChecks(context),
 				dryRun: args.includes('--dry-run'),
@@ -614,7 +657,8 @@ export async function command(
 		return
 	}
 
-	const results = await runChecks(context, only)
+	const isDry = base !== undefined && args.includes('--dry-run')
+	const results = isDry ? [] : await runChecks(context, only)
 	const hasDeclared = args.includes('--declared')
 	const declared = hasDeclared
 		? readOption(args, '--declared', '').split(',').filter(Boolean)
@@ -623,9 +667,6 @@ export async function command(
 	const givenCovers = hasCovers
 		? readOption(args, '--covers', '').split(',').filter(Boolean)
 		: undefined
-	const taskIds = args.includes('--task')
-		? readOption(args, '--task', '').split(',').filter(Boolean)
-		: []
 	/** The reports to write: one per task, or one that names none. */
 	const reported =
 		taskIds.length > 0
@@ -735,7 +776,10 @@ export async function command(
 	 */
 	const emitReports = async (
 		ladder: RungResult[],
-		raw?: Record<string, string>,
+		run?: {
+			raw: Record<string, string>
+			scope: RunScope
+		},
 	): Promise<number> => {
 		const verdicts: string[] = []
 
@@ -747,9 +791,10 @@ export async function command(
 					runner: '@turystack/proof-mode-gates',
 					skills: await installedSkills(context),
 				},
-				...(raw
+				...(run
 					? {
-							raw,
+							raw: run.raw,
+							scope: scopeRecord(run.scope),
 						}
 					: {}),
 				schema: 'turystack.gate-report/1',
@@ -793,7 +838,18 @@ export async function command(
 		return verdicts.every((verdict) => verdict === 'pass') ? 0 : 1
 	}
 
-	if (name === 'run') {
+	if (base) {
+		const scope = await runScope(context, {
+			base,
+			caseTests: taskIds.flatMap((id) =>
+				(boardTask(id)?.cases ?? []).flatMap(({ test }) => test ?? []),
+			),
+		})
+
+		process.stdout.write(
+			`  since ${base.from}: ${scope.changed.length} changed file(s)\n`,
+		)
+
 		/**
 		 * The rung before the ladder.
 		 *
@@ -801,17 +857,19 @@ export async function command(
 		 * Being able to see what that would be, without any of it happening, is
 		 * what makes the first live run on a new project supervisable.
 		 */
-		const dryRun = args.includes('--dry-run')
-
-		if (dryRun) {
+		if (isDry) {
 			for (const rung of LADDER) {
-				process.stdout.write(`  · ${rung.name.padEnd(20)} ${rung.command}\n`)
+				process.stdout.write(await describeRung(rung, scope, workingDirectory))
+			}
+
+			for (const note of scopeNotes(scope)) {
+				process.stdout.write(`  ! ${note}\n`)
 			}
 
 			const pending = pendingChecks(declared)
 
 			process.stdout.write(
-				`\n${LADDER.length} rung(s), ${results.length} structural check(s), ${pending.length} declared and not implemented\n` +
+				`\n${LADDER.length} rung(s), ${only?.length ?? CHECKS.length} structural check(s), ${pending.length} declared and not implemented\n` +
 					`${reported
 						.map(
 							(id) =>
@@ -826,6 +884,7 @@ export async function command(
 
 		const { raw, results: ladder } = await runLadder({
 			packageManager: readOption(args, '--pm', 'pnpm'),
+			scope,
 			structure: async () => [
 				...results,
 				...pendingChecks(declared),
@@ -842,7 +901,14 @@ export async function command(
 			)
 		}
 
-		process.exitCode = await emitReports(ladder, raw)
+		for (const note of scopeNotes(scope)) {
+			process.stdout.write(`  ! ${note}\n`)
+		}
+
+		process.exitCode = await emitReports(ladder, {
+			raw,
+			scope,
+		})
 		return
 	}
 

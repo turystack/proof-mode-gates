@@ -347,7 +347,7 @@ async function commitOf(
  * branch, and a stack built on it must keep working rather than refuse every
  * rung from then on. `from` says which was used, for the person reading.
  */
-async function forkOf(
+export async function forkOf(
 	workingDirectory: string,
 	run: Run,
 ): Promise<
@@ -381,13 +381,14 @@ async function forkOf(
 export async function mergeBase(
 	workingDirectory: string,
 	base: string,
+	head = 'HEAD',
 ): Promise<string | undefined> {
 	try {
 		return (
 			await git(workingDirectory, [
 				'merge-base',
 				base,
-				'HEAD',
+				head,
 			])
 		).trim()
 	} catch {

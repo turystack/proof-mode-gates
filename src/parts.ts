@@ -22,7 +22,7 @@ type PartRule = {
 	after: readonly Part[]
 	/** The agent that answers for it, whoever else works on it. */
 	lead: AgentId
-	/** The rungs that prove it; the whole ladder, the full lint with it, runs once, on the delivery. */
+	/** The rungs that prove it, on what the part changed; format, lint and coverage wait for the delivery's own run. */
 	rungs: readonly string[]
 	title: string
 }

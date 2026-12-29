@@ -1,29 +1,40 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { runScope } from '@/change-scope.js'
 import { readScripts, runLadder } from '@/run.js'
 import type { CheckResult } from '@/types.js'
 
 let root: string
 let tools: string
 
-/** Stands for the package manager: `<pm> run <script>`, straight from package.json. */
+/** Stands for the package manager: each command it is given runs the script the test names for it. */
 const PACKAGE_MANAGER = `#!${process.execPath}
 const { spawnSync } = require('node:child_process')
 const { scripts } = JSON.parse(require('node:fs').readFileSync('package.json', 'utf8'))
-const { status } = spawnSync(scripts[process.argv[3]], { shell: true, stdio: 'inherit' })
+const [, , first, tool, verb] = process.argv
+const name = first === 'run' ? tool : tool === 'sh' ? 'test' : verb
+const { status } = spawnSync(scripts[name], { shell: true, stdio: 'inherit' })
 process.exit(status)
 `
 
 const GREEN = {
 	check: 'echo linted',
 	format: 'true',
-	test: 'echo 12 passed',
+	// Read for its options alone; what the test names runs in its place.
+	test: 'echo 12 passed # vitest run',
 	typecheck: 'true',
 }
 
@@ -34,8 +45,33 @@ async function project(scripts: Record<string, string>) {
 			scripts,
 		}),
 	)
-	await writeFile(join(root, 'order.ts'), 'const a=1\n')
+	await mkdir(join(root, 'src'), {
+		recursive: true,
+	})
+	await writeFile(join(root, 'src/order.ts'), 'const a=1\n')
 }
+
+/** The one file, changed, in a project of one package. */
+const scopeOf = () =>
+	runScope(
+		{
+			changed: [
+				'src/order.ts',
+			],
+			files: [
+				'package.json',
+				'src/order.ts',
+			],
+			read: (file) => readFile(join(root, file), 'utf8').catch(() => ''),
+			workingDirectory: root,
+		},
+		{
+			base: {
+				from: 'main',
+				sha: '1234567',
+			},
+		},
+	)
 
 function check(id: string, state: CheckResult['state']): CheckResult {
 	return {
@@ -53,6 +89,7 @@ async function ladder(
 ) {
 	const { raw, results } = await runLadder({
 		packageManager: join(tools, 'pm'),
+		scope: await scopeOf(),
 		structure: async () => structure,
 		workingDirectory: root,
 	})
@@ -88,26 +125,36 @@ afterEach(async () => {
 })
 
 describe('runLadder', () => {
-	it('runs each rung, and says which the project has no script for', async () => {
+	it('runs each rung, and says which has nothing to prove or no script', async () => {
 		await project(GREEN)
 
 		const { of, raw, states } = await ladder()
 
 		expect(states).toEqual({
-			coverage: 'skipped',
-			e2e: 'skipped',
+			coverage: 'n/a',
+			e2e: 'n/a',
 			format: 'pass',
 			lint: 'pass',
 			structure: 'pass',
 			test: 'pass',
 			typecheck: 'pass',
-			visual: 'skipped',
+			visual: 'n/a',
 		})
 		expect(of('e2e')).toMatchObject({
-			note: 'no test:e2e script in package.json',
-			result: 'not configured',
+			note: expect.stringContaining('src/order.ts'),
+			result: 'n/a',
 		})
 		expect(raw.test).toBe('12 passed')
+
+		await project({
+			...GREEN,
+			test: 'node --test',
+		})
+		expect((await ladder()).of('test')).toMatchObject({
+			note: expect.stringContaining('no vitest run in the test script'),
+			result: 'not configured',
+			state: 'skipped',
+		})
 	})
 
 	it('stops at the first red rung, with what it printed', async () => {
@@ -152,7 +199,7 @@ describe('runLadder', () => {
 	it('passes a run that prints more than Node keeps by default', async () => {
 		await project({
 			...GREEN,
-			test: `${process.execPath} -e "process.stdout.write('x'.repeat(3_000_000))"`,
+			test: `${process.execPath} -e "process.stdout.write('x'.repeat(3_000_000))" # vitest run`,
 		})
 
 		const { raw, states } = await ladder()
@@ -168,6 +215,7 @@ describe('runLadder', () => {
 
 		const { raw, results } = await runLadder({
 			packageManager: join(tools, 'nowhere'),
+			scope: await scopeOf(),
 			structure: async () => [],
 			workingDirectory: root,
 		})
@@ -178,7 +226,7 @@ describe('runLadder', () => {
 })
 
 describe('the format rung', () => {
-	const REWRITE = `printf 'const a = 1\\n' > order.ts`
+	const REWRITE = `printf 'const a = 1\\n' > src/order.ts`
 
 	it('is red when the formatter rewrote a file, in a repository or not', async () => {
 		await project({
@@ -192,8 +240,8 @@ describe('the format rung', () => {
 			format: 'fail',
 			lint: 'skipped',
 		})
-		expect(of('format')?.result).toBe('1 files rewritten')
-		expect(raw.format).toBe('order.ts')
+		expect(of('format')?.result).toBe('1 of 1 file(s) rewritten')
+		expect(raw.format).toBe('src/order.ts')
 
 		// Nothing left to do: the same command is green the second time.
 		expect((await ladder()).states.format).toBe('pass')
@@ -221,7 +269,7 @@ describe('the format rung', () => {
 		git('init', '-q')
 		git('add', '-A')
 		git('commit', '-q', '-m', 'first')
-		await writeFile(join(root, 'order.ts'), 'const a=2\n')
+		await writeFile(join(root, 'src/order.ts'), 'const a=2\n')
 
 		expect((await ladder()).states.format).toBe('fail')
 	})

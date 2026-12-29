@@ -85,7 +85,7 @@ export const routeNoUnitTest: Check = {
  * `route.tsx`, the OAuth `callback`, and whatever the generator ignores
  * (`-components/`, `-profile.test.tsx`).
  */
-function pageRouteOf(
+export function pageRouteOf(
 	inner: string,
 	routeFiles: ReadonlySet<string>,
 	app: string,

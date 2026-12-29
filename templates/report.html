@@ -253,7 +253,7 @@
   .rung[data-state="pass"] .rung-step { border-color: var(--pass); color: var(--pass); background: var(--pass-soft); }
   .rung[data-state="fail"] .rung-step { border-color: var(--fail); color: var(--fail); background: var(--fail-soft); }
   .rung[data-state="warn"] .rung-step { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
-  .rung[data-state="skipped"] .rung-step { border-style: dashed; }
+  .rung[data-state="skipped"] .rung-step, .rung[data-state="n/a"] .rung-step { border-style: dashed; }
 
   .rung-body { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
   .rung-name { font-weight: 600; }
@@ -273,7 +273,7 @@
   .state[data-state="pass"] { background: var(--pass-soft); color: var(--pass); }
   .state[data-state="fail"] { background: var(--fail-soft); color: var(--fail); }
   .state[data-state="warn"] { background: var(--warn-soft); color: var(--warn); }
-  .state[data-state="skipped"], .state[data-state="manual"], .state[data-state="missing"] { background: var(--idle-soft); color: var(--idle); }
+  .state[data-state="skipped"], .state[data-state="n/a"], .state[data-state="manual"], .state[data-state="missing"] { background: var(--idle-soft); color: var(--idle); }
 
   /* --- tables ---------------------------------------------------------- */
 
@@ -452,15 +452,15 @@
     {
       "id": "format",
       "name": "Format",
-      "command": "biome format --write . && git diff --exit-code",
+      "command": "biome format --write <14 file(s)>",
       "state": "pass",
-      "result": "0 files rewritten",
+      "result": "0 of 14 file(s) rewritten",
       "note": "A formatting diff after the fact means the gate ran on code nobody had formatted."
     },
     {
       "id": "lint",
       "name": "Lint",
-      "command": "biome check .",
+      "command": "biome check <14 file(s)>",
       "state": "pass",
       "result": "0 errors · 0 warnings",
       "note": "Includes the layer rules (ARC-LAY-*) and the GritQL plugins."
@@ -468,7 +468,7 @@
     {
       "id": "typecheck",
       "name": "Typecheck",
-      "command": "tsc --noEmit",
+      "command": "pnpm run typecheck <3 package(s)>",
       "state": "pass",
       "result": "0 errors"
     },
@@ -483,14 +483,14 @@
     {
       "id": "test",
       "name": "Unit Tests",
-      "command": "vitest run",
+      "command": "vitest related <9 file(s)>",
       "state": "pass",
       "result": "94 passed · 0 failed"
     },
     {
       "id": "coverage",
       "name": "Coverage",
-      "command": "vitest run --coverage",
+      "command": "vitest related --coverage <4 file(s)>",
       "state": "pass",
       "result": "total 91.4% · diff 94.1%",
       "note": "Both floors apply; the diff floor is the higher one, because new code has no excuse."
@@ -498,7 +498,7 @@
     {
       "id": "e2e",
       "name": "E2E",
-      "command": "vitest run --config vitest.e2e.config.ts",
+      "command": "test:e2e <2 file(s)>",
       "state": "pass",
       "result": "7 passed · 0 failed",
       "note": "Real database from docker-compose, no mocks."
@@ -506,7 +506,7 @@
     {
       "id": "visual",
       "name": "Visual Evidence",
-      "command": "playwright test --grep @evidence",
+      "command": "test:visual <1 file(s)>",
       "state": "pass",
       "result": "3 of 3 captures",
       "note": "A required capture that is missing fails this rung; it never renders as an empty placeholder."
@@ -1131,7 +1131,9 @@
 
     const failedRungs = data.ladder.filter((rung) => rung.state === 'fail')
     const green = data.ladder.filter((rung) => rung.state === 'pass').length
-    const notRun = data.ladder.length - green - failedRungs.length
+    // A rung the change gives nothing to prove is `n/a`: neither green nor owed.
+    const owed = data.ladder.filter((rung) => rung.state !== 'n/a').length
+    const notRun = owed - green - failedRungs.length
     const verdict = failedRungs.length > 0 || gaps.length > 0 ? 'fail' : 'pass'
 
     /* --- shared builders ------------------------------------------------ */
@@ -1233,14 +1235,14 @@
               // A skipped rung is a fact worth showing, not a shade of green.
               text: verdict === 'fail'
                 ? (failedRungs.length + gaps.length) + ' blocking'
-                : green === data.ladder.length
+                : green === owed
                   ? 'All gates green'
-                  : green + ' of ' + data.ladder.length + ' green',
+                  : green + ' of ' + owed + ' green',
             })),
           el('small', {
             text: notRun > 0
               ? notRun + ' rung(s) did not run — see the ladder'
-              : green + ' of ' + data.ladder.length + ' gates passed',
+              : green + ' of ' + owed + ' gates passed',
           }))))
 
     if (gaps.length > 0) {
@@ -1267,6 +1269,33 @@
             el('div', { class: 'rung-result' },
               el('span', { text: rung.result || '' }),
               stateChip(rung.state))))))))
+
+    /* --- what the rungs read ---------------------------------------------- */
+
+    const scope = data.scope
+    if (scope) {
+      const read = Object.entries(scope.rungs ?? {}).map(([rung, entries]) =>
+        [rung, Array.isArray(entries) ? entries : [entries]])
+      const unread = [
+        ['no E2E is tied to it', scope.unlinked ?? []],
+        ['reaches the whole project: the pipeline reads it', scope.reach ?? []],
+        ['in no package: only format and lint read it', scope.outside ?? []],
+      ]
+      const row = ([label, entries]) =>
+        el('tr', {},
+          el('td', { text: label }),
+          el('td', {}, entries.length > 0
+            ? entries.map((entry) => el('div', { class: 'path', text: entry }))
+            : el('span', { text: 'nothing' })))
+
+      root.append(section(
+        'What the rungs read',
+        scope.changed.length + ' file(s) changed since ' + scope.base.from + ', and what depends on them. The whole project is the pipeline’s.',
+        el('div', { class: 'card table-wrap' },
+          el('table', {},
+            el('thead', {}, el('tr', {}, el('th', { text: 'Rung' }), el('th', { text: 'Read' }))),
+            el('tbody', {}, read.map(row), unread.filter(([, entries]) => entries.length > 0).map(row))))))
+    }
 
     /* --- what changed ----------------------------------------------------- */
 

@@ -23,7 +23,7 @@
 The gate runner. It orchestrates the gate ladder, executes the structural checks the skills bind to, and emits a report whose verdict is **computed** from the gates and the evidence rather than declared in a payload.
 
 - **Structural checks:** `turystack-proof structure` runs the gates the skills name.
-- **A ladder of gates:** `turystack-proof run` runs the rungs a change needs.
+- **A ladder of gates:** `turystack-proof run` runs each rung on what changed and on what depends on it, never on the whole project.
 - **A computed report:** the verdict comes from the gates and the evidence, never from a field someone filled.
 - **What is open:** `turystack-proof next` lists it, with no model involved.
 
@@ -39,14 +39,42 @@ pnpm add -D @turystack/proof-mode-gates
 turystack-proof next               # what is open, and why - deterministic, no LLM
 turystack-proof next --json        # the same rows, for a script or an agent
 turystack-proof next --markdown    # the same, as a digest to paste or pipe
-turystack-proof run --dry-run      # the rungs it would run, and on what - runs nothing
-turystack-proof run --task T-14    # the whole ladder, reported on that task
+turystack-proof run --dry-run      # the files and packages of each rung - runs nothing
+turystack-proof run --task T-14    # the ladder, on what the task changed, reported on it
 turystack-proof structure          # the gate:* checks, with violations
 turystack-proof structure --json   # machine-readable
 turystack-proof report --out .     # gate-report.json + gate-report.html
 turystack-proof skill .            # validate one skill package on its own
 turystack-proof status             # who works now, and on what
 ```
+
+## What a run reads
+
+`run` starts at a base and reads what changed since it, committed or not: the
+ref of `--base`, or the `base_sha` of the task's run, or where the branch left
+`main`. With no base, or nothing changed, it refuses.
+
+| Rung | Reads |
+|---|---|
+| Format, Lint | the changed files |
+| Typecheck | the changed packages and every package that depends on them, what they import built first; a folder outside the packages by its own `tsconfig.json` |
+| Structure | the repository: a check compares files with each other, and one file alone proves nothing |
+| Unit Tests | the tests that import a changed file, and in other packages the ones that import a file using a value it exports, by name |
+| Coverage | the floor of each changed business file, and of no other |
+| E2E | the changed suites, those the task's `cases` name, and those of the routes, handlers and pages the change reaches |
+| Visual Evidence | the ones of the same pages tagged `@evidence` |
+
+- A rung with nothing to read is `n/a`, with the reason. One with something to
+  read and no script for it is `skipped`, which holds a part.
+- A changed file no E2E is tied to is named in the report; the others do not run
+  in its place.
+- A lockfile, `biome.json` or the root `tsconfig` reaches everything. The run
+  says so and stays on its scope: the whole project is read by the
+  pipeline, every test of it at night.
+- `run --part` reads the changes of its side of the tree.
+
+The report keeps the base, the changed files and what each rung read, in `scope`.
+`--dry-run` prints the same.
 
 ## The docs and the board
 
@@ -698,8 +726,8 @@ cheaper than finding it out on forty.
 
 ## What the report keeps
 
-`emit` writes the five things the runner computes - `ladder`, `structure`,
-`provenance`, `schema` and the recomputed `verdict` - over whatever payload is
+`emit` writes the six things the runner computes - `ladder`, `scope`,
+`structure`, `provenance`, `schema` and the recomputed `verdict` - over whatever payload is
 already there, and **keeps** the blocks it did not produce: `backend`,
 `frontend`, `law`, `contractDelta`, `context`. The `task` block is merged key by
 key, so a runner stamping `covers` and `specHash` does not erase the `id` and

@@ -10,7 +10,7 @@ import { emit, summaryLine, verdictOf } from '@/report.js'
 const base: GateReport = {
 	ladder: [
 		{
-			command: 'biome check .',
+			command: 'biome check <2 file(s)>',
 			id: 'lint',
 			name: 'Lint',
 			proves: '',
@@ -215,6 +215,26 @@ describe('nothing ran is not nothing failed @empty-run', () => {
 		expect(line).toMatch(/^✖ 1\/1 gates — .*phase/)
 	})
 
+	it('counts a rung with nothing to prove apart, neither green nor owed', () => {
+		const report: GateReport = {
+			...base,
+			ladder: [
+				...base.ladder,
+				{
+					command: '',
+					id: 'e2e',
+					name: 'E2E',
+					proves: '',
+					result: 'n/a',
+					state: 'n/a',
+				},
+			],
+		}
+
+		expect(verdictOf(report)).toBe('pass')
+		expect(summaryLine(report)).toMatch(/1\/1 gates.* · 1 n\/a/)
+	})
+
 	it('says so in the one line a feed reads', () => {
 		expect(
 			summaryLine({
@@ -232,7 +252,7 @@ describe('the report keeps the evidence the runner did not produce', () => {
 	const runnerOutput: GateReport = {
 		ladder: [
 			{
-				command: 'biome check .',
+				command: 'biome check <2 file(s)>',
 				id: 'lint',
 				name: 'Lint',
 				proves: '',

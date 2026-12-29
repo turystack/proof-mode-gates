@@ -2,11 +2,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 import { isIsoDate, type Part, type Subtask, type Task } from '@/board-model.js'
+import type { ChangeBase, RunScope } from '@/change-scope.js'
+import { runScope, scopeNotes, scopeRecord } from '@/change-scope.js'
 import { isPart, PART_RULES, partStartProblems, subtaskOf } from '@/parts.js'
 import {
+	describeRung,
 	type RunOutcome,
-	readScripts,
-	resolveScript,
 	rungsOf,
 	runLadder,
 	stoppedRung,
@@ -22,8 +23,7 @@ import { layerOf } from '@/checks/project-source.js'
  * The gates of one part of a delivery: `turystack-proof run --task T-n --part p`.
  *
  * It is not a delivery's report: it claims no id and closes no task. It says the
- * part can be built on, which is all the next part needs. The whole ladder, on
- * the whole tree, runs once at the end. Several tasks (`--task T-2,T-3`) share
+ * part can be built on, which is all the next part needs. Several tasks (`--task T-2,T-3`) share
  * one run and get a report each.
  */
 
@@ -37,6 +37,8 @@ export type PartReport = {
 	/** What a red rung printed. */
 	raw: Record<string, string>
 	schema: typeof PART_REPORT_SCHEMA
+	/** The base, what changed since it, and what each rung read. */
+	scope: Record<string, unknown>
 	/** The other tasks whose reports came from this same run. */
 	sharedWith?: string[]
 	structure: CheckResult[]
@@ -128,9 +130,11 @@ export function partReportProblems(
 			state,
 		]),
 	)
-	const short = PART_RULES[part].rungs.filter(
-		(rung) => states.get(rung) !== 'pass',
-	)
+	const short = PART_RULES[part].rungs.filter((rung) => {
+		const state = states.get(rung)
+
+		return state !== 'pass' && state !== 'n/a'
+	})
 	const dated = isIsoDate(report.at)
 	const stale = !dated || (report.at ?? '') < (subtask.startedAt ?? '')
 
@@ -185,6 +189,8 @@ export type AskedTask = {
 }
 
 type PartOptions = {
+	/** Where the work left its base: what changed is measured from it. */
+	base: ChangeBase
 	/** The ids of the gates the structure rung runs, for a dry run to list. */
 	checkIds: string[]
 	checks: () => Promise<CheckResult[]>
@@ -210,32 +216,52 @@ function refusalOf({ id, task }: AskedTask, name: string): string | undefined {
 	return early.length > 0 ? `${id} · ${name}: ${early.join('; ')}` : undefined
 }
 
+/**
+ * What changed on the part's side of the tree. The screen E2E is the exception:
+ * it answers for a change of the server too, on the suites of the screens.
+ */
+function partScope(
+	context: CheckContext,
+	asked: AskedTask[],
+	part: Part,
+	base: ChangeBase,
+): Promise<RunScope> {
+	const side = part === 'contract' ? 'backend' : part
+
+	return runScope(context, {
+		base,
+		caseTests: asked.flatMap(({ task }) =>
+			(task?.cases ?? []).flatMap(({ test }) => test ?? []),
+		),
+		changed:
+			part === 'e2e'
+				? context.changed
+				: context.changed.filter((file) => ownsFile(context, part, file)),
+		holds: (dir) => ownsFile(context, side, `${dir}/package.json`),
+	})
+}
+
 /** The rungs and gates a part would run, and the reports it would write. */
 async function describePart(
 	context: CheckContext,
 	ids: string[],
 	part: Part,
+	scope: RunScope,
 	options: PartOptions,
 	{ standardOutput }: Output,
 ): Promise<void> {
-	const scripts = await readScripts(context.workingDirectory)
-
 	for (const rung of rungsOf(part)) {
-		const isStructure = rung.id === 'structure'
-		const script = resolveScript(rung.id, scripts, part)
-		const ran = script
-			? `${options.packageManager} run ${script}`
-			: 'not configured'
+		standardOutput(await describeRung(rung, scope, context.workingDirectory))
 
-		standardOutput(
-			`  · ${rung.name.padEnd(20)} ${isStructure ? rung.command : ran}\n`,
-		)
-
-		if (isStructure) {
+		if (rung.id === 'structure') {
 			standardOutput(
 				`${options.checkIds.map((id) => `      gate:${id}\n`).join('')}`,
 			)
 		}
+	}
+
+	for (const note of scopeNotes(scope)) {
+		standardOutput(`  ! ${note}\n`)
 	}
 
 	standardOutput(
@@ -360,8 +386,19 @@ export async function runPart(
 		return 1
 	}
 
+	const scope = await partScope(
+		context,
+		asked.filter(({ id }) => ids.includes(id)),
+		name,
+		options.base,
+	)
+
+	standardOutput(
+		`  since ${options.base.from}: ${scope.changed.length} changed file(s) of this part\n`,
+	)
+
 	if (options.dryRun) {
-		await describePart(context, ids, name, options, output)
+		await describePart(context, ids, name, scope, options, output)
 		return isRefused ? 1 : 0
 	}
 
@@ -370,6 +407,7 @@ export async function runPart(
 	const outcome = await runLadder({
 		packageManager: options.packageManager,
 		part: name,
+		scope,
 		structure: async () => {
 			const all = structureOf(context, name, await options.checks())
 
@@ -399,6 +437,10 @@ export async function runPart(
 	})
 	let isRed = isRefused
 
+	for (const note of scopeNotes(scope)) {
+		standardOutput(`  ! ${note}\n`)
+	}
+
 	for (const id of ids) {
 		const structure = structures.get(id) ?? []
 		const own = outcomeFor(outcome, structure)
@@ -416,6 +458,7 @@ export async function runPart(
 					]),
 			),
 			schema: PART_REPORT_SCHEMA,
+			scope: scopeRecord(scope),
 			...(sharedWith.length > 0
 				? {
 						sharedWith,

@@ -176,6 +176,7 @@ export function summaryLine(
 ): string {
 	const verdict = verdictOf(report, options)
 	const green = report.ladder.filter((rung) => rung.state === 'pass').length
+	const asked = report.ladder.filter((rung) => rung.state !== 'n/a').length
 	const pending = (report.structure ?? []).filter(
 		(check) => check.state === 'pending',
 	).length
@@ -205,7 +206,9 @@ export function summaryLine(
 		return `${mark} nothing ran — ${report.ladder.length} rung(s), no check reached a conclusion`
 	}
 
-	return `${mark} ${green}/${report.ladder.length} gates${
+	return `${mark} ${green}/${asked} gates${
+		asked < report.ladder.length ? ` · ${report.ladder.length - asked} n/a` : ''
+	}${
 		pending > 0 ? ` · ${pending} check(s) not implemented` : ''
 	}${missing.length > 0 ? ` — ${missing.join('; ')}` : ''}`
 }
@@ -252,6 +255,7 @@ const RUNNER_OWNED = new Set([
 	'ladder',
 	'provenance',
 	'schema',
+	'scope',
 	'structure',
 	'verdict',
 ])
@@ -288,7 +292,7 @@ async function existingReport(
 /**
  * Write the report, keeping the evidence the runner did not produce.
  *
- * The runner computes five things and assembles the rest of the payload from
+ * The runner computes six things and assembles the rest of the payload from
  * nothing. Writing that over a report whose backend, frontend and law blocks
  * were already filled deleted the only part an audit reads — so the blocks the
  * runner owns are written, and the blocks it does not are kept.

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { writeBoard } from '@/board-files.fixture.js'
 import type { Part, Task } from '@/board-model.js'
+import { writePackageManager } from '@/package-manager.fixture.js'
 import {
 	PART_REPORT_SCHEMA,
 	partReportPath,
@@ -707,14 +708,35 @@ describe('a delivery in the hands of who is in a hurry', () => {
 })
 
 describe('run --part', () => {
+	const CONTRACT = 'apps/api/src/controllers/order/order.controller.contract.ts'
+	const SCREEN = 'apps/console/src/features/order/order.tsx'
+	const BASE = {
+		from: 'main',
+		sha: '1234567',
+	}
+	/** The API and the console, a file changed on each side. */
+	const context = (): CheckContext => ({
+		changed: [
+			CONTRACT,
+			SCREEN,
+		],
+		files: [
+			'pnpm-workspace.yaml',
+			'apps/api/package.json',
+			'apps/console/package.json',
+			CONTRACT,
+			SCREEN,
+		],
+		read: async (file) =>
+			file === 'pnpm-workspace.yaml'
+				? 'packages:\n  - apps/*\n'
+				: readFile(join(root, file), 'utf8').catch(() => ''),
+		workingDirectory: root,
+	})
+	const packageManager = () => join(root, 'tools/pm')
 	const run = async (part: string, checks: CheckContext['files'] = []) =>
 		runPart(
-			{
-				changed: [],
-				files: [],
-				read: async () => '',
-				workingDirectory: root,
-			},
+			context(),
 			[
 				{
 					id: 'T-1',
@@ -723,6 +745,7 @@ describe('run --part', () => {
 			],
 			part,
 			{
+				base: BASE,
 				checkIds: [],
 				checks: async () =>
 					checks.map((file) => ({
@@ -739,7 +762,7 @@ describe('run --part', () => {
 					})),
 				dryRun: false,
 				now: clock,
-				packageManager: 'npm',
+				packageManager: packageManager(),
 			},
 			{
 				errorOutput: (text) => {
@@ -750,15 +773,28 @@ describe('run --part', () => {
 				},
 			},
 		)
-	const scripts = (all: Record<string, string>) =>
-		write(
-			'package.json',
-			JSON.stringify({
-				scripts: all,
-			}),
-		)
+	/** The scripts of the API, and the console's when they differ. */
+	const scripts = async (
+		api: Record<string, string>,
+		console: Record<string, string> = api,
+	) => {
+		await writePackageManager(packageManager())
 
-	it('leaves the full lint to the run that closes the delivery', () => {
+		for (const [name, own] of Object.entries({
+			api,
+			console,
+		})) {
+			await write(
+				`apps/${name}/package.json`,
+				JSON.stringify({
+					name: `@acme/${name}`,
+					scripts: own,
+				}),
+			)
+		}
+	}
+
+	it('leaves the lint to the run that closes the delivery', () => {
 		const rungs = Object.values(PART_RULES).flatMap((rule) => rule.rungs)
 
 		expect(rungs).not.toContain('lint')
@@ -766,10 +802,14 @@ describe('run --part', () => {
 	})
 
 	it('is green on its own rungs, whatever is red on the other side', async () => {
-		await scripts({
-			typecheck: 'exit 1',
-			'typecheck:backend': 'exit 0',
-		})
+		await scripts(
+			{
+				typecheck: 'exit 0',
+			},
+			{
+				typecheck: 'exit 1',
+			},
+		)
 
 		expect(
 			await run('contract', [
@@ -788,8 +828,37 @@ describe('run --part', () => {
 				},
 			],
 			part: 'contract',
+			scope: {
+				base: BASE,
+				changed: [
+					CONTRACT,
+				],
+			},
 			task: 'T-1',
 		})
+	})
+
+	it('counts a rung with nothing to prove, and never one that did not run', () => {
+		const problems = (state: string) =>
+			partReportProblems(
+				{
+					at: clock.toISOString(),
+					ladder: PART_RULES.contract.rungs.map((id) => ({
+						id,
+						state,
+					})),
+					part: 'contract',
+					schema: PART_REPORT_SCHEMA,
+					task: 'T-1',
+				},
+				'T-1',
+				{
+					part: 'contract',
+				},
+			)
+
+		expect(problems('n/a')).toEqual([])
+		expect(problems('skipped')).toHaveLength(1)
 	})
 
 	it('is dated by when the gates began, and a date that is none is an old report', async () => {
@@ -843,9 +912,6 @@ describe('run --part', () => {
 	})
 
 	describe('of several tasks', () => {
-		const CONTRACT =
-			'apps/api/src/controllers/order/order.controller.contract.ts'
-		const RAN = `node -e "require('fs').appendFileSync('ran.txt', 'x')"`
 		let checked: number
 
 		const runMany = async (
@@ -861,12 +927,7 @@ describe('run --part', () => {
 			checked = 0
 
 			return runPart(
-				{
-					changed: [],
-					files: [],
-					read: async () => '',
-					workingDirectory: root,
-				},
+				context(),
 				ids.map((id) => ({
 					id,
 					task:
@@ -879,6 +940,7 @@ describe('run --part', () => {
 				})),
 				options.part ?? 'contract',
 				{
+					base: BASE,
 					checkIds: [
 						'contract-frozen',
 					],
@@ -901,7 +963,7 @@ describe('run --part', () => {
 					},
 					dryRun: options.dryRun ?? false,
 					now: clock,
-					packageManager: 'npm',
+					packageManager: packageManager(),
 				},
 				{
 					errorOutput: (text) => {
@@ -925,9 +987,11 @@ describe('run --part', () => {
 		beforeEach(async () => {
 			standardOutput = ''
 			errorOutput = ''
+			const ran = `printf x >> ${join(root, 'ran.txt')}; true`
+
 			await scripts({
-				test: RAN,
-				typecheck: RAN,
+				test: `${ran} vitest run`,
+				typecheck: ran,
 			})
 		})
 
@@ -1041,12 +1105,7 @@ describe('run --part', () => {
 			await write(TASK_FILE, JSON.stringify(board))
 
 			const many = await runPart(
-				{
-					changed: [],
-					files: [],
-					read: async () => '',
-					workingDirectory: root,
-				},
+				context(),
 				[
 					'T-1',
 					'T-2',
@@ -1067,6 +1126,7 @@ describe('run --part', () => {
 				})),
 				'frontend',
 				{
+					base: BASE,
 					checkIds: [],
 					checks: async () => [
 						{
@@ -1085,7 +1145,7 @@ describe('run --part', () => {
 					],
 					dryRun: false,
 					now: clock,
-					packageManager: 'npm',
+					packageManager: packageManager(),
 				},
 				{
 					errorOutput: (text) => {
@@ -1126,7 +1186,7 @@ describe('run --part', () => {
 				),
 			).toBe(0)
 			expect(checked).toBe(0)
-			expect(standardOutput).toContain('npm run typecheck')
+			expect(standardOutput).toContain('run typecheck <1 package(s)>')
 			expect(standardOutput).toContain('gate:contract-frozen')
 			expect(standardOutput).toContain(partReportPath('T-2', 'contract'))
 			expect(standardOutput).toContain('nothing ran')

@@ -6,6 +6,7 @@ import {
 	readdir,
 	readFile,
 	rm,
+	stat,
 	writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -109,13 +110,46 @@ async function harnessProject(status = 'todo') {
 	})
 }
 
-/** `<pm> run <script>`: green, or red on the script the test names. */
+/** A branch that left main, with one module of the change not committed yet. */
+async function change() {
+	const git = (...args: string[]) =>
+		execFileSync(
+			'git',
+			[
+				'-c',
+				'user.email=proof@example.com',
+				'-c',
+				'user.name=proof',
+				...args,
+			],
+			{
+				cwd: root,
+			},
+		)
+
+	const exists = await stat(join(root, '.git')).catch(() => undefined)
+
+	if (exists) {
+		return
+	}
+
+	git('init', '-q', '-b', 'main')
+	git('add', '-A')
+	git('commit', '-q', '-m', 'first')
+	await write('src/order.ts', 'export const order = 1\n')
+}
+
+/**
+ * Stands for the package manager over a change: green, or red on the rung the
+ * test names.
+ */
 async function packageManager(failing = '') {
 	await write(
 		'tools/pm',
-		`#!/bin/sh\necho "$2 ran"\n[ "$2" != "${failing}" ]\n`,
+		`#!/bin/sh\nname=$2\ncase "$1 $2" in "exec sh") name=test;; "exec biome") name=$3;; esac\necho "$name ran"\n[ "$name" != "${failing}" ]\n`,
 		0o755,
 	)
+	await change()
 
 	return join(root, 'tools/pm')
 }
@@ -339,13 +373,26 @@ describe('next', () => {
 })
 
 describe('run', () => {
+	it('refuses to read everything when nothing says what changed, or nothing did', async () => {
+		await expect(proof('run')).rejects.toThrow(/nothing says what changed/)
+
+		await change()
+		await rm(join(root, 'src/order.ts'))
+		await expect(proof('run', '--dry-run')).rejects.toThrow(
+			/nothing changed since main/,
+		)
+	})
+
 	it('--dry-run says what it would do and does none of it', async () => {
 		await harnessProject()
+		await change()
 
 		await expect(
 			proof('run', '--dry-run', '--task', 'T-1', '--declared', 'no-such-gate'),
 		).resolves.toBe(0)
 
+		expect(standardOutput).toContain('since main (')
+		expect(standardOutput).toContain('src/order.ts')
 		expect(standardOutput).toContain('1 declared and not implemented')
 		expect(standardOutput).toContain('would record T-1')
 		expect(standardOutput).toContain('nothing ran')
@@ -377,6 +424,14 @@ describe('run', () => {
 		expect(report).toMatchObject({
 			raw: {
 				test: 'test ran',
+			},
+			scope: {
+				base: {
+					from: expect.stringContaining('main ('),
+				},
+				changed: expect.arrayContaining([
+					'src/order.ts',
+				]),
 			},
 			task: {
 				covers: [
@@ -580,21 +635,25 @@ describe('run --part', () => {
 				},
 			],
 		})
+		await write('pnpm-workspace.yaml', 'packages:\n  - apps/*\n')
 		await write(
-			'package.json',
+			'apps/api/package.json',
 			JSON.stringify({
+				name: '@acme/api',
 				scripts: {
-					'api:e2e': '',
-					check: '',
-					format: '',
-					test: '',
-					'test:e2e': '',
-					typecheck: '',
+					test: 'vitest run',
+					'test:e2e': 'vitest run --config vitest.e2e.config.ts',
+					typecheck: 'tsc --noEmit',
 				},
 			}),
 		)
+		await write('docker-compose.yml', 'services: {}\n')
 
 		const pm = await packageManager()
+
+		await write('apps/api/e2e/order.e2e.test.ts', '')
+		await write('apps/api/src/order.test.ts', '')
+
 		const code = await proof(
 			'run',
 			'--task',
@@ -612,20 +671,17 @@ describe('run --part', () => {
 		expect(
 			report.ladder.map(({ command: ran }: { command: string }) => ran),
 		).toEqual([
-			`${pm} run typecheck`,
+			`${pm} · run typecheck <1 package(s)>`,
 			'turystack-proof structure',
-			`${pm} run test`,
-			`${pm} run api:e2e`,
+			`${pm} · apps/api: vitest related <1 file(s)>`,
+			`${pm} · apps/api: run test:e2e <1 file(s)>`,
+		])
+		// neither the board nor the root is this part's
+		expect(report.scope.changed).toEqual([
+			'apps/api/e2e/order.e2e.test.ts',
+			'apps/api/src/order.test.ts',
 		])
 
-		await write(
-			'package.json',
-			JSON.stringify({
-				scripts: {
-					typecheck: 'touch ran.txt',
-				},
-			}),
-		)
 		const before = await tree()
 
 		expect(
@@ -640,7 +696,7 @@ describe('run --part', () => {
 				'npm',
 			),
 		).toBe(0)
-		expect(standardOutput).toContain('npm run typecheck')
+		expect(standardOutput).toContain('run typecheck <1 package(s)>')
 		expect(standardOutput).toContain('gate:config-at-root')
 		expect(standardOutput).toContain('nothing ran')
 		// no script ran (it would leave ran.txt) and no file was written
