@@ -371,6 +371,43 @@ describe('P1-2 · a done task is closed by its own task’s report', () => {
 			'DLV-16 T-2 · the task claims SALES-AC-2 and no spec in this report cites it — claimed is not proved',
 		])
 	})
+
+	it.each([
+		{
+			case: 'a proof with no test',
+			says: /^DLV-17 T-1 · TC-1 is listed with no test/,
+			spec: {
+				spec: 'TC-1 · cancels',
+			},
+		},
+		{
+			case: 'a proof with no name',
+			says: /^DLV-17 T-1 · TC-1 was approved and this report proves nothing under it/,
+			spec: {
+				test: 'src/orders/cancel.test.ts',
+			},
+		},
+	])('refuses, in case-test-link, $case', async ({ says, spec }) => {
+		const files = linked(
+			{
+				[`${BOARD_DIR}/reports/T-1/gate-report.json`]: report('T-1', {
+					backend: {
+						specs: [
+							spec,
+						],
+					},
+				}),
+				[`${BOARD_DIR}/reports/T-1/report.html`]: '<html></html>',
+			},
+			[
+				done(),
+			],
+		)
+
+		expect(await messages(caseTestLink, files)).toEqual([
+			expect.stringMatching(says),
+		])
+	})
 })
 
 describe('P1-6 · delivered work is not edited', () => {
