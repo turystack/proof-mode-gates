@@ -185,6 +185,14 @@ export const webhookSignature: Check = {
 
 		for (const file of files) {
 			const source = await context.read(file)
+			// The module of the webhooks audience lists the receivers (`PRJ-23`);
+			// each of them is read on its own.
+			const isModule =
+				file.endsWith('.module.ts') && !/@Controller\(/.test(source)
+
+			if (isModule) {
+				continue
+			}
 
 			const verifiesSignature =
 				VERIFIES_SIGNATURE.test(source) ||

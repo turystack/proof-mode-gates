@@ -685,8 +685,11 @@ export const testFilePlacement: Check = {
 			// `PRJ-9`/`STR-7`); a test of one of its helpers sits beside it.
 			const parallelTree = /(?:^|\/)(?:__tests__|tests?)\//.test(file)
 			const supportHarness = /(?:^|\/)src\/support\/test\//.test(file)
+			// A rule that holds across several contracts has no file to sit beside
+			// (`PRJ-23`); `api-source-shape` refuses one there that has a subject.
+			const contractRule = /^apps\/[^/]+\/src\/contract\/tests\//.test(file)
 
-			if (!parallelTree || supportHarness) {
+			if (!parallelTree || supportHarness || contractRule) {
 				continue
 			}
 

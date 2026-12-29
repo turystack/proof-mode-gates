@@ -5879,6 +5879,33 @@ const SCENARIOS: Array<{
 		},
 	},
 	{
+		id: 'test-file-placement',
+		name: 'a rule across several contracts sits in contract/tests, a parallel tree still does not',
+		pair: {
+			clean: {
+				'apps/api/src/contract/tests/order/refusals-by-shape.test.ts': '',
+				'apps/api/src/contract/tests/reader-scopes.test.ts': '',
+			},
+			dirty: {
+				'apps/api/src/notifications/tests/topics.test.ts': '',
+			},
+		},
+	},
+	{
+		id: 'webhook-signature',
+		name: 'the module of the webhooks audience lists the receivers, a controller in it is one',
+		pair: {
+			clean: {
+				'apps/api/src/modules/audiences/webhooks.module.ts':
+					'@Module({ controllers: [StripeController] })\nexport class WebhooksAudienceModule {}',
+			},
+			dirty: {
+				'apps/api/src/modules/audiences/webhooks.module.ts':
+					"@Controller('webhooks')\nclass StripeController { @Post() handle(body) { return body } }\n@Module({ controllers: [StripeController] })\nexport class WebhooksAudienceModule {}",
+			},
+		},
+	},
+	{
 		id: 'webhook-signature',
 		name: 'a record of webhooks is no receiver: an entity or a generated SDK named for them',
 		pair: {
