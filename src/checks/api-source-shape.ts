@@ -9,6 +9,7 @@ const APP_MODULE = /^(apps\/[^/]+\/src)\/app\.module\.ts$/
 const ROOT_FILES = [
 	'app.module.ts',
 	'main.ts',
+	'serverless.ts',
 ]
 const MODULE_FOLDERS = [
 	'audiences',
@@ -57,7 +58,7 @@ function misplacedIn(source: string, files: readonly string[]): Violation[] {
 			if (!ROOT_FILES.includes(folder)) {
 				report(
 					path,
-					'the root of src/ holds main.ts and app.module.ts alone — the file goes to the folder of its role',
+					'the root of src/ holds main.ts, app.module.ts and serverless.ts alone — the file goes to the folder of its role',
 				)
 			}
 

@@ -37,6 +37,7 @@ const SHAPE: Record<string, string> = {
 	'apps/api/src/modules/platform/database.module.ts':
 		'DatabaseModule.register((config) => ({}))',
 	'apps/api/src/notifications/notification.topics.ts': '',
+	'apps/api/src/serverless.ts': '',
 }
 
 async function found(changes: Record<string, string>) {
