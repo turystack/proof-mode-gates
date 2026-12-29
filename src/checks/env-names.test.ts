@@ -315,6 +315,41 @@ describe('gate:env-names · ARC-TOP-8 findings', () => {
 		])
 	})
 
+	it('2 · accepts a key of the root that native.config.ts lists, for the project or one app', async () => {
+		const files = {
+			'.env.example': 'API_URL=\nMAPS_KEY=\n',
+			'native.config.ts': `export default defineNativeConfig({
+				apis: { e2e: { port: 1, variables: { API_MOCK: 'x' } } },
+				apps: {
+					customer: {
+						variables: [{ name: 'MAPS_KEY', setting: 'ACME_MAPS_KEY', purpose: 'the map' }],
+					},
+				},
+				variables: [
+					// { name: 'OLD_KEY' }
+					{ address: true, name: "API_URL", purpose: 'the API, name: it', setting: 'ACME_API_URL' },
+				],
+			})`,
+			[CONSOLE]: '{}',
+			[SCHEMA]: CLEAN_SCHEMA,
+		}
+
+		expect(await findings(files)).toEqual([])
+		expect(
+			await findings({
+				...files,
+				'.env.example': 'ACME_API_URL=\nOLD_KEY=\n',
+				'packages/mailer/.env.example': 'MAPS_KEY=\n',
+			}),
+		).toEqual([
+			expect.stringMatching(/^\.env\.example:1 ACME_API_URL is not in/),
+			expect.stringMatching(/^\.env\.example:2 OLD_KEY is not in/),
+			expect.stringMatching(
+				/^packages\/mailer\/\.env\.example:1 MAPS_KEY is not in/,
+			),
+		])
+	})
+
 	it('2 · accepts a key whose name a root script keeps in a property another one takes', async () => {
 		const apps =
 			"export const APPS = { console: { variable: 'MOBILE_CLIENT' } }"

@@ -27,7 +27,8 @@ import { conclude, lineOf } from '@/checks/conclude.js'
  *    package, by its own `src/env.d.ts` / `src/vite-env.d.ts` `ImportMetaEnv`
  *    or its zod env file `src/env.ts` / `src/lib/env.ts`; or by the
  *    `publicKeys` of a site in the infra (see {@link publicKeyNames}); or, for
- *    the root's, read by a script of the root (see {@link scriptReads});
+ *    the root's, read by a script of the root (see {@link scriptReads}) or
+ *    listed by `native.config.ts` (see {@link nativeVariableNames});
  * 3. a `config.schema.ts` key that is catalogued and written by hand instead
  *    of taken through `envSchema(...)` (an origin: through `ORIGIN_SCHEMA`);
  * 4. an uncatalogued name where infra or the pipeline names a variable — they
@@ -628,6 +629,29 @@ export function publicKeyNames(source: string): string[] {
 		[
 			...body.matchAll(PUBLIC_KEY_VALUE),
 		].map((match) => match[2]),
+	)
+}
+
+/** Where `@turystack/native-config` reads what the native apps take from the root's `.env`. */
+const NATIVE_CONFIG = 'native.config.ts'
+const VARIABLES = /\bvariables\s*:\s*\[/g
+const VARIABLE_NAME = /^(['"]?)name\1\s*:\s*(['"`])([A-Z][A-Z0-9_]*)\2$/
+
+/**
+ * The variables a `native.config.ts` lists — `variables: [{ name: 'API_URL', … }]`,
+ * the project's and each app's. The `setting` beside the name is the app's own
+ * word, not a variable.
+ */
+export function nativeVariableNames(raw: string): string[] {
+	const source = mask(raw)
+
+	return [
+		...source.matchAll(VARIABLES),
+	].flatMap((list) =>
+		entries(source, (list.index ?? 0) + list[0].length - 1)
+			.filter((declaration) => declaration.text.startsWith('{'))
+			.flatMap((declaration) => entries(source, declaration.from))
+			.flatMap(({ text }) => VARIABLE_NAME.exec(text)?.[3] ?? []),
 	)
 }
 
@@ -1285,6 +1309,13 @@ export const envNames: Check = {
 			}
 		}
 
+		const hasNativeConfig = context.files.includes(NATIVE_CONFIG)
+		const nativeVariables = new Set(
+			hasNativeConfig
+				? nativeVariableNames(await context.read(NATIVE_CONFIG))
+				: [],
+		)
+
 		const ownerDeclared = new Map<string, Set<string>>()
 
 		const declaredBy = async (owner: string) => {
@@ -1386,6 +1417,12 @@ export const envNames: Check = {
 				}
 
 				if (file === '.env.example') {
+					const listed = nativeVariables.has(found.name)
+
+					if (listed) {
+						continue
+					}
+
 					const read = await readByRootScript(found.name)
 
 					if (read) {
