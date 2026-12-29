@@ -15,6 +15,7 @@ import type { Check, CheckContext, Violation } from '@/types.js'
  * | `src/routeTree.gen.ts` | `src/routes/` of the same app |
  * | `drizzle/` | the TypeScript of the same package |
  * | `apps/<audience>/src/~sdk/` | `apps/api/openapi/<audience>.json`, or that app's generator config or `package.json` |
+ * | `apps/api/e2e/~sdk/<audience>/` | the same document, or the API's generator config or `package.json` |
  *
  * That is the evidence a diff can give, not proof: a hand edit made in the same
  * change passes here, and `API-2` stays the law against it. The other direction
@@ -32,8 +33,10 @@ const GENERATED = [
 
 const OPENAPI_DOCUMENT = /(?:^|\/)apps\/api\/openapi\/([^/]+)\.json$/
 const SDK_ROOT = /^(.*?)src\/~sdk\//
+/** The API's own suite keeps one client per audience: `apps/api/e2e/~sdk/console/`. */
+const E2E_SDK_ROOT = /^(.*?)e2e\/~sdk\/([^/]+)\//
 const GENERATOR_CONFIG =
-	/^(?:kubb|openapi-sdk)\.config\.[cm]?[jt]s$|^package\.json$/
+	/^(?:kubb|openapi-sdk|react-query-sdk)\.config\.[cm]?[jt]s$|^package\.json$/
 
 export function isGenerated(file: string): boolean {
 	return GENERATED.some((pattern) => pattern.test(file))
@@ -86,11 +89,12 @@ function sourceChanged(file: string, changed: readonly string[]): boolean {
 		})
 	}
 
-	const sdk = SDK_ROOT.exec(file)
+	const e2eSdk = E2E_SDK_ROOT.exec(file)
+	const sdk = e2eSdk ?? SDK_ROOT.exec(file)
 
 	if (sdk) {
 		const root = sdk[1] ?? ''
-		const audience = root.split('/').filter(Boolean).pop()
+		const audience = e2eSdk ? e2eSdk[2] : root.split('/').filter(Boolean).pop()
 
 		return changed.some((path) => {
 			if (audience !== undefined) {

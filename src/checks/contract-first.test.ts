@@ -355,6 +355,47 @@ describe('API-2 · a committed SDK is regenerated, never edited', () => {
 		).toEqual([])
 	})
 
+	it("ties the API suite's client to its own document and generator", async () => {
+		const sdk = 'apps/api/e2e/~sdk/console/schemas.ts'
+
+		for (const source of [
+			'apps/api/openapi/console.json',
+			'apps/api/openapi-sdk.config.ts',
+			'apps/api/package.json',
+		]) {
+			expect(
+				await changes([
+					sdk,
+					source,
+				]),
+			).toEqual([])
+		}
+
+		for (const source of [
+			'apps/api/openapi/backoffice.json',
+			'apps/console/package.json',
+			'apps/api/src/contract.ts',
+		]) {
+			expect(
+				await changes([
+					sdk,
+					source,
+				]),
+			).toEqual([
+				sdk,
+			])
+		}
+	})
+
+	it("reads the web client's own generator config as its source", async () => {
+		expect(
+			await changes([
+				'apps/console/src/~sdk/index.ts',
+				'apps/console/react-query-sdk.config.ts',
+			]),
+		).toEqual([])
+	})
+
 	it('refuses a source that is not its own', async () => {
 		expect(
 			await changes([

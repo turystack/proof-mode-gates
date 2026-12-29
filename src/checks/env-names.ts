@@ -971,6 +971,28 @@ export function scriptReads(
 	)
 }
 
+/**
+ * The properties a script keeps a variable's name in: `variable` of
+ * `{ variable: 'GOOGLE_CLIENT_ID' }`. A table of apps names each app's variable
+ * that way, and the script that reads it takes the name from the table.
+ */
+export function namedByProperty(source: string, name: string): string[] {
+	const code = mask(source)
+
+	return [
+		...code.matchAll(
+			new RegExp(`([A-Za-z_$][\\w$]*)['"]?\\s*:\\s*(['"\`])${name}\\2`, 'g'),
+		),
+	].map((match) => match[1])
+}
+
+/** Whether a script takes the value of a property: `app.variable`. */
+export function takesProperty(source: string, property: string): boolean {
+	return new RegExp(
+		`\\.\\s*${property.replaceAll('$', '\\$')}(?![\\w$])(?!\\s*=[^=])`,
+	).test(mask(source))
+}
+
 /** `apps/<x>` or `packages/<x>`, for a file inside one. */
 const ownerOf = (file: string) =>
 	/^((?:apps|packages)\/[^/]+)\//.exec(file)?.[1]
@@ -1295,6 +1317,32 @@ export const envNames: Check = {
 
 				if (reads) {
 					return true
+				}
+			}
+
+			const programs = context.files.filter((file) => {
+				const isScript = isRootScript(file)
+
+				return isScript && isSource(file)
+			})
+			const properties = new Set<string>()
+
+			for (const file of programs) {
+				for (const property of namedByProperty(
+					await context.read(file),
+					name,
+				)) {
+					properties.add(property)
+				}
+			}
+
+			for (const property of properties) {
+				for (const file of programs) {
+					const takes = takesProperty(await context.read(file), property)
+
+					if (takes) {
+						return true
+					}
 				}
 			}
 

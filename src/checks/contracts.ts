@@ -60,6 +60,17 @@ export function resolveImport(from: string, specifier: string): string {
 /** A file that changes the stored shape: a migration. */
 const isMigration = (file: string) => /(?:^|\/)migrations?\//.test(file)
 
+/** The tables, not the wire: no published contract is generated from them. */
+const isTableSource = (file: string) =>
+	/(?:^|\/)packages\/database\//.test(file)
+
+/** What the database's generator writes when the tables change shape. */
+const isDatabaseMigration = (file: string) => {
+	const generated = /(?:^|\/)packages\/database\/drizzle\//.test(file)
+
+	return generated || (isTableSource(file) && isMigration(file))
+}
+
 type DeltaEntry = {
 	breaking?: unknown
 	kind?: unknown
@@ -79,6 +90,10 @@ type DeltaEntry = {
  * the changes, each with a kind, a name and whether it breaks. A delta nobody
  * wrote down is the silent breakage the report exists to prevent. Before the
  * report is written there is nothing to read, and the summary says so.
+ *
+ * A file of tables in `packages/database` is not the wire, so it never asks for
+ * a regenerated contract. It counts as a change only with its migration: tables
+ * moved between files store the same shape.
  */
 export const contractDelta: Check = {
 	id: 'contract-delta',
@@ -87,7 +102,17 @@ export const contractDelta: Check = {
 		'DLV-15',
 	],
 	async run(context: CheckContext) {
-		const touchedSchemas = context.changed.filter(isSchemaSource)
+		const migrated = context.changed.some(isDatabaseMigration)
+		const touchedSchemas = context.changed.filter((file) => {
+			const isSchema = isSchemaSource(file)
+
+			if (!isSchema) {
+				return false
+			}
+
+			return migrated || !isTableSource(file)
+		})
+		const wireSchemas = touchedSchemas.filter((file) => !isTableSource(file))
 		const touchedMigrations = context.changed.filter(isMigration)
 		const touchedContract = context.changed.some((file) => {
 			const generated = isGenerated(file)
@@ -110,9 +135,9 @@ export const contractDelta: Check = {
 
 		const violations: Violation[] = []
 
-		if (touchedSchemas.length > 0 && !touchedContract) {
+		if (wireSchemas.length > 0 && !touchedContract) {
 			violations.push(
-				...touchedSchemas.map((file) => ({
+				...wireSchemas.map((file) => ({
 					file,
 					message:
 						'the schema changed and the generated contract did not — the published contract now describes the previous shape, and the consumer trusts it',
@@ -199,7 +224,7 @@ export const contractDelta: Check = {
 			summary:
 				violations.length > 0
 					? `${violations.length} finding(s) across ${count} changed schema/migration file(s)${note}`
-					: `${count} schema/migration file(s) changed${touchedSchemas.length > 0 ? ', contract regenerated' : ''}${note}`,
+					: `${count} schema/migration file(s) changed${wireSchemas.length > 0 ? ', contract regenerated' : ''}${note}`,
 			violations,
 		}
 	},

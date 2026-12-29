@@ -315,6 +315,57 @@ describe('gate:env-names · ARC-TOP-8 findings', () => {
 		])
 	})
 
+	it('2 · accepts a key whose name a root script keeps in a property another one takes', async () => {
+		const apps =
+			"export const APPS = { console: { variable: 'MOBILE_CLIENT' } }"
+		const files = {
+			'.env.example': 'MOBILE_CLIENT=\n',
+			'scripts/mobile/apps.ts': apps,
+			'scripts/mobile/environment.ts': 'read(APPS[target.app].variable)',
+			[CONSOLE]: '{}',
+			[SCHEMA]: CLEAN_SCHEMA,
+		}
+		const refused = [
+			expect.stringMatching(/^\.env\.example:1 MOBILE_CLIENT is not in/),
+		]
+
+		expect(await findings(files)).toEqual([])
+
+		for (const [file, source] of [
+			// Nobody takes the property: the name is written and never read.
+			[
+				'scripts/mobile/environment.ts',
+				'// APPS[target.app].variable\nread(APPS.variables)',
+			],
+			[
+				'scripts/mobile/environment.ts',
+				"app.variable = 'x'",
+			],
+			// Another name in the same property.
+			[
+				'scripts/mobile/apps.ts',
+				"export const APPS = { console: { variable: 'MOBILE_CLIENT_OLD' } }",
+			],
+		]) {
+			expect(
+				await findings({
+					...files,
+					[file]: source,
+				}),
+			).toEqual(refused)
+		}
+
+		// A test names it, and a test is not the program that reads it.
+		const { 'scripts/mobile/apps.ts': table, ...others } = files
+
+		expect(
+			await findings({
+				...others,
+				'scripts/mobile/apps.test.ts': table,
+			}),
+		).toEqual(refused)
+	})
+
 	it('4 · workflows: `NOTICE_*` is what the pipeline hands its own command, never a secret', async () => {
 		expect(
 			(

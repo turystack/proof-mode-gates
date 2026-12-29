@@ -353,6 +353,58 @@ describe('contract-delta (DLV-15) · what an entry has to say', () => {
 	})
 })
 
+describe('contract-delta · the tables are not the wire', () => {
+	const TABLES = 'packages/database/src/database.schema.ts'
+	const EMPTY_REPORT = {
+		'gate-report.json': '{"contractDelta":[]}',
+	}
+
+	const delta = async (files: Files, changed: string[]) =>
+		contractDelta.run(contextOf(files, changed))
+
+	it('reads tables moved between files, with no migration, as no change', async () => {
+		const result = await delta(EMPTY_REPORT, [
+			TABLES,
+			'packages/database/src/schema/order.ts',
+		])
+
+		expect(result.state).toBe('skipped')
+	})
+
+	it.each([
+		'packages/database/drizzle/0001_total.sql',
+		'packages/database/src/migrations/0001.ts',
+	])('asks the report for tables that came with %s', async (migration) => {
+		const changed = [
+			TABLES,
+			migration,
+		]
+
+		expect((await delta({}, changed)).state).toBe('pass')
+		expect(
+			(await delta(EMPTY_REPORT, changed)).violations.map(({ rule }) => rule),
+		).toEqual([
+			'DLV-15',
+		])
+	})
+
+	it('still asks a schema of the wire for its contract', async () => {
+		const wire = 'domains/order/src/entities/order/order.schema.ts'
+		const result = await delta({}, [
+			TABLES,
+			'packages/database/drizzle/0001_total.sql',
+			wire,
+		])
+
+		expect(result.violations).toEqual([
+			expect.objectContaining({
+				file: wire,
+				rule: 'ARC-CTR-6',
+			}),
+		])
+	})
+})
+
 describe('the borders of the contract', () => {
 	it('lets the generated client and a test call /api, and no other file', async () => {
 		const call = "await fetch('/api/v1/orders')"
