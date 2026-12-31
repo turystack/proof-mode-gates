@@ -257,7 +257,7 @@ export function loopsOf(code: string): Loop[] {
 	return loops.sort((left, right) => left.at - right.at)
 }
 
-/** The names a counted loop gives a new value to on each turn: `page` in `page += 1`, `id` in `const id = ids[index]`. */
+/** The names a counted loop gives a new value to on each turn: `page` in `page += 1`, `id` in `const id = ids[index]`, `cursor` in `[cursor] = …`. */
 export function changedIn(code: string, { turns }: Loop): Set<string> {
 	const text = turns.map((turn) => code.slice(...turn)).join('\n')
 
@@ -268,7 +268,7 @@ export function changedIn(code: string, { turns }: Loop): Set<string> {
 			),
 		].map(([, name]) => name),
 		...[
-			...text.matchAll(/\b(?:const|let)\s*[[{]([^=]*)[\]}]\s*=/g),
+			...text.matchAll(/(?<![\w$\])]\s*)[[{]([^=;[{]*)[\]}]\s*=(?![=>])/g),
 		].flatMap(([, names]) => names.match(/[\w$]+/g) ?? []),
 	])
 }
@@ -300,7 +300,10 @@ export function declarationOf(
 	for (const match of found.reverse()) {
 		const nameAt = match.index + match[0].length - name.length
 		const afterName = nameAt + name.length
-		const equals = /^[^=;]*?=(?![=>])/.exec(code.slice(afterName, at))
+		const equals =
+			/^\s*(?::(?:(?!\b(?:const|let|var|return)\b)(?:[^=;]|=>))+?)?=(?![=>])/.exec(
+				code.slice(afterName, at),
+			)
 
 		if (equals && enclosingEnd(code, afterName) >= at) {
 			const start = afterName + equals[0].length

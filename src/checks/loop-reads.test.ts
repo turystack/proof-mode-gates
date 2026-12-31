@@ -99,6 +99,26 @@ describe('no-read-in-loop (UC-9): a read per item', () => {
 			'orderRepository.findById() runs once per turn of a `inBatchesOf`',
 		],
 		[
+			'a map with its type argument',
+			'return Promise.all(input.ids.map<Promise<Order>>((id) => this.orderRepository.findById(id)))',
+			'orderRepository.findById() runs once per turn of a `map`',
+		],
+		[
+			'a cursor taken apart on each turn',
+			'let cursor = first\nwhile (cursor) {\n  const { data, meta } = await this.orderRepository.findPage({ cursor })\n  rows.push(...data);\n  [cursor] = [meta.next_cursor]\n}',
+			'orderRepository.findPage() runs once per turn of a `while`',
+		],
+		[
+			'pages walked by a do',
+			'let page = 1\ndo {\n  const [last] = await this.orderRepository.findMany({ page })\n  page += 1\n} while (page < 9)',
+			'orderRepository.findMany() runs once per turn of a `do`',
+		],
+		[
+			'a function declared in the operation and called per item',
+			'const repository = this.orderRepository\nfunction read(id: string) {\n  return repository.findById(id)\n}\nfor (const id of input.ids) {\n  rows.push(await read(id))\n}',
+			'repository.findById() runs once per turn of a `for` through read()',
+		],
+		[
 			'a local function called per item',
 			'const read = (id: string) => this.orderRepository.findById(id)\nfor (const id of input.ids) {\n  rows.push(await read(id))\n}',
 			'orderRepository.findById() runs once per turn of a `for` through read()',
@@ -108,6 +128,26 @@ describe('no-read-in-loop (UC-9): a read per item', () => {
 
 		expect(found).toHaveLength(1)
 		expect(found[0]).toContain(expected)
+	})
+
+	it('every place of every file, in order', async () => {
+		const twice =
+			'for (const id of input.ids) {\n  await this.orderRepository.findById(id)\n  await this.getOrderUseCase.execute({ id }, options)\n}'
+		const second = FILE.replaceAll('ship-orders', 'pack-orders')
+		const { violations } = await noReadInLoop.run(
+			contextOf({
+				[FILE]: operation(twice),
+				[second]: operation(twice),
+			}),
+		)
+
+		expect(violations.map(({ file }) => file)).toEqual([
+			second,
+			second,
+			FILE,
+			FILE,
+		])
+		expect(violations[0]?.line).toBeLessThan(violations[1]?.line ?? 0)
 	})
 
 	it('a method of the class that reads, called or handed to map', async () => {
@@ -197,6 +237,14 @@ describe('no-read-in-loop (UC-9): what passes', () => {
 		[
 			'a loop in a comment and in a string',
 			"// for (const id of ids) { this.orderRepository.findById(id) }\nreturn 'for (const id of ids) { this.orderRepository.findById(id) }'",
+		],
+		[
+			'a helper over a list given no function to run',
+			'const batches = splitInBatches(input.ids, 50)\nreturn this.orderRepository.findMany({ where: anyOf(batches) })',
+		],
+		[
+			'a repository method that is neither a read nor a write',
+			'for (const id of input.ids) {\n  names.push(this.orderRepository.describe(id))\n}',
 		],
 		[
 			'a callback that runs once',
