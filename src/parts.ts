@@ -5,10 +5,11 @@ import {
 	needsDesign,
 	PARTS,
 	type Part,
-	type Subtask,
 	startOf,
 	type Task,
 } from '@/board-model.js'
+import { type Item, isPiece, itemName, itemNamed, itemsOf } from '@/items.js'
+import { sharedPlace } from '@/places.js'
 import type { AgentId } from '@/run-model.js'
 
 /**
@@ -22,7 +23,7 @@ type PartRule = {
 	after: readonly Part[]
 	/** The agent that answers for it, whoever else works on it. */
 	lead: AgentId
-	/** The rungs that prove it, on what the part changed; format, lint and coverage wait for the delivery's own run. */
+	/** The rungs that prove it, on what the part changed; format, lint and coverage wait for the delivery's own run, and no E2E closes a piece. */
 	rungs: readonly string[]
 	title: string
 }
@@ -37,7 +38,6 @@ export const PART_RULES: Record<Part, PartRule> = {
 			'typecheck',
 			'structure',
 			'test',
-			'e2e',
 		],
 		title: 'backend',
 	},
@@ -59,7 +59,7 @@ export const PART_RULES: Record<Part, PartRule> = {
 		rungs: [
 			'e2e',
 		],
-		title: 'screen E2E',
+		title: 'E2E and proofs',
 	},
 	frontend: {
 		after: [
@@ -85,13 +85,9 @@ export const PART_RULES: Record<Part, PartRule> = {
 	},
 }
 
-/** `backend` → 3: the number a person knows the part by. */
-export function partNumber(part: Part): number {
-	return PARTS.indexOf(part) + 1
-}
-
-export function isPart(value: unknown): value is Part {
-	return (PARTS as readonly unknown[]).includes(value)
+/** What the item delivers, or what its part is called. */
+export function itemTitle({ part, title }: Item): string {
+	return title ?? PART_RULES[part].title
 }
 
 export function isDelivery(task: Task | undefined): boolean {
@@ -99,37 +95,47 @@ export function isDelivery(task: Task | undefined): boolean {
 }
 
 /**
- * The parts a delivery has, from what it changes. A screen that waits for no
- * contract has no draft: it is made once.
+ * The parts a delivery has, each with one item or more, from what it changes. The
+ * draft is the screen of a conversation, `together`: in `talk`, or with no
+ * contract to wait for, the screen is made once. What only
+ * changes data or a rule is proved by its own tests, and has no E2E.
  */
 export function partsFor(task: Task): Part[] {
 	const has = (field: 'data' | 'effects' | 'operations' | 'scheduled') =>
 		(task.impact?.[field] ?? []).length > 0
 	const screens = (task.impact?.screens ?? []).length > 0
 	const contract = has('operations')
-	const server = contract || has('data') || has('effects') || has('scheduled')
+	const reached = contract || has('effects') || has('scheduled')
+	const server = reached || has('data')
 	const present: Record<Part, boolean> = {
 		backend: server || !screens,
 		contract,
-		e2e: screens,
+		e2e: screens || reached,
 		frontend: screens,
-		'frontend-draft': screens && contract,
+		'frontend-draft': screens && contract && task.mode === 'together',
 	}
 
 	return PARTS.filter((part) => present[part])
 }
 
-export function subtaskOf(task: Task, part: Part): Subtask | undefined {
-	return task.subtasks?.find((subtask) => subtask.part === part)
+/** The items this part still waits for: a piece the contract, the proof every piece. */
+export function waitingOn(task: Task, part: Part): Item[] {
+	return itemsOf(task).filter(
+		(item) =>
+			PART_RULES[part].after.includes(item.part) && item.status !== 'done',
+	)
 }
 
-/** The parts this one still waits for. */
-export function waitingOn(task: Task, part: Part): Part[] {
-	return PART_RULES[part].after.filter((before) => {
-		const subtask = subtaskOf(task, before)
+/** The other items at work now that write a folder of this one. */
+export function crossingItems(task: Task, item: Item): Item[] {
+	const name = itemName(task, item)
 
-		return subtask !== undefined && subtask.status !== 'done'
-	})
+	return itemsOf(task).filter(
+		(other) =>
+			itemName(task, other) !== name &&
+			other.status === 'doing' &&
+			sharedPlace(item.places ?? [], other.places ?? []) !== undefined,
+	)
 }
 
 /** The parts another task never holds: the contract comes first, with the draft (`HRN-59`). */
@@ -138,11 +144,37 @@ const FREE: readonly Part[] = [
 	'frontend-draft',
 ]
 
+/** Whether all the code of a delivery is done: only its proof is left. */
+function isBuilt(task: Task): boolean {
+	const items = itemsOf(task)
+
+	return (
+		items.length > 0 &&
+		items.every(({ part, status }) => part === 'e2e' || status === 'done')
+	)
+}
+
+/** What a part waits for in a task it depends on, when it is not the whole task. */
+export function neededOf(
+	tasks: Task[],
+	part: Part,
+	id: string,
+): 'code' | 'contract' | undefined {
+	const other = tasks.find((candidate) => candidate.id === id)
+	const items = other ? itemsOf(other) : []
+	const hasContract = items.some((item) => item.part === 'contract')
+
+	if (part === 'frontend' && hasContract) {
+		return 'contract'
+	}
+
+	return isPiece(part) && items.length > 0 ? 'code' : undefined
+}
+
 /**
  * The tasks of `dependsOn` that hold this part (`HRN-59`): the frontend waits for
- * their contract alone, or for the whole of one that has none, the rest for the
- * whole of each. A task that is replaced
- * or not on the board is never ready.
+ * their contract alone, a piece for their code, and the proof for the whole of
+ * each. A task that is replaced or not on the board is never ready.
  */
 export function heldBy(tasks: Task[], task: Task, part: Part): string[] {
 	const isList = Array.isArray(task.dependsOn)
@@ -158,57 +190,46 @@ export function heldBy(tasks: Task[], task: Task, part: Part): string[] {
 			return true
 		}
 
-		const contract = subtaskOf(other, 'contract')
-		const contractReady = part === 'frontend' && contract?.status === 'done'
+		const needed = neededOf(tasks, part, id)
+		const contract = itemsOf(other).find((item) => item.part === 'contract')
+		const isReady =
+			(needed === 'contract' && contract?.status === 'done') ||
+			(needed === 'code' && isBuilt(other))
 
-		return other.status !== 'done' && !contractReady
+		return other.status !== 'done' && !isReady
 	})
 }
 
-/** Whether all this part waits for in that task is its contract. */
-export function waitsForContract(
-	tasks: Task[],
-	part: Part,
-	id: string,
-): boolean {
-	const other = tasks.find((candidate) => candidate.id === id)
-
-	return (
-		part === 'frontend' &&
-		other !== undefined &&
-		subtaskOf(other, 'contract') !== undefined
-	)
-}
-
-/** `T-3`, or `T-3 contract` for the part that waits for nothing else of it. */
+/** `T-3`, `T-3 contract` or `T-3 code`: what is waited for in each. */
 export function heldText(tasks: Task[], part: Part, ids: string[]): string {
 	return ids
-		.map((id) => (waitsForContract(tasks, part, id) ? `${id} contract` : id))
+		.map((id) =>
+			[
+				id,
+				neededOf(tasks, part, id),
+			]
+				.filter(Boolean)
+				.join(' '),
+		)
 		.join(' and ')
 }
 
-/** The open parts that nothing holds: not a part, not a person, not another task. */
-export function startableParts(tasks: Task[], task: Task): Part[] {
-	return (task.subtasks ?? []).flatMap(({ part, status }) => {
-		const open = isPart(part) && status === 'open'
-
-		return open &&
-			partStartProblems(task, part).length === 0 &&
-			heldBy(tasks, task, part).length === 0
-			? [
-					part,
-				]
-			: []
-	})
+/** The open items that nothing holds: not an item, not a person, not another task. */
+export function startableItems(tasks: Task[], task: Task): Item[] {
+	return itemsOf(task).filter(
+		(item) =>
+			item.status === 'open' &&
+			itemStartProblems(task, item).length === 0 &&
+			heldBy(tasks, task, item.part).length === 0,
+	)
 }
 
-/** `backend after T-3`: the first open part another task holds. */
+/** `backend after T-3 code`: the first open part another task holds. */
 export function heldNote(tasks: Task[], task: Task): string | undefined {
-	return (task.subtasks ?? []).flatMap(({ part, status }) => {
-		const held =
-			isPart(part) && status === 'open' ? heldBy(tasks, task, part) : []
+	return itemsOf(task).flatMap(({ part, status }) => {
+		const held = status === 'open' ? heldBy(tasks, task, part) : []
 
-		return isPart(part) && held.length > 0
+		return held.length > 0
 			? [
 					`${PART_RULES[part].title} after ${heldText(tasks, part, held)}`,
 				]
@@ -343,17 +364,21 @@ export function owedByPerson(task: Task, part: Part): string[] {
 	]
 }
 
-/** Why this part may not start, or nothing when it may. */
-export function partStartProblems(task: Task, part: Part): string[] {
-	const waiting = waitingOn(task, part)
+/** Why this item may not start, or nothing when it may. */
+export function itemStartProblems(task: Task, item: Item): string[] {
+	const waiting = waitingOn(task, item.part)
 
 	return [
 		...(waiting.length > 0
 			? [
-					`it starts after ${waiting.join(' and ')}, with the gates of each green`,
+					`it starts after ${waiting.map((before) => itemName(task, before)).join(' and ')}, with the gates of each green`,
 				]
 			: []),
-		...owedByPerson(task, part).map((owed) => `${owed} comes first`),
+		...crossingItems(task, item).map(
+			(other) =>
+				`${itemName(task, other)} is doing and writes in the same place, ${sharedPlace(item.places ?? [], other.places ?? [])}`,
+		),
+		...owedByPerson(task, item.part).map((owed) => `${owed} comes first`),
 	]
 }
 
@@ -377,26 +402,29 @@ function historyDate(history: HistoryEntry[], at: string): string {
 }
 
 /**
- * The part starts, on the board. Starting one that was done reopens it: what was
+ * The item starts, on the board. Starting one that was done reopens it: what was
  * built on it was proved against something that is about to change.
  */
-export function startPart(task: Task, part: Part, at: string): void {
-	const after = partsAfter(part)
+export function startItem(task: Task, name: string, at: string): void {
+	const started = itemNamed(task, name)
 
-	for (const subtask of task.subtasks ?? []) {
-		const isThis = subtask.part === part
-		const builtOnIt = after.some((later) => later === subtask.part)
+	if (!started) {
+		return
+	}
 
-		if (isThis || builtOnIt) {
-			subtask.status = isThis ? 'doing' : 'open'
-			delete subtask.doneAt
-			delete subtask.startedAt
-		}
+	const after = partsAfter(started.part)
 
-		if (isThis) {
-			subtask.startedAt = at
+	for (const item of itemsOf(task)) {
+		const isThis = item === started
+
+		if (isThis || after.includes(item.part)) {
+			item.status = isThis ? 'doing' : 'open'
+			delete item.doneAt
+			delete item.startedAt
 		}
 	}
+
+	started.startedAt = at
 
 	if (task.status !== 'doing') {
 		const history = task.history ?? []
@@ -414,11 +442,11 @@ export function startPart(task: Task, part: Part, at: string): void {
 	}
 }
 
-export function finishPart(task: Task, part: Part, at: string): void {
-	const subtask = subtaskOf(task, part)
+export function finishItem(task: Task, name: string, at: string): void {
+	const item = itemNamed(task, name)
 
-	if (subtask) {
-		subtask.status = 'done'
-		subtask.doneAt = at
+	if (item) {
+		item.status = 'done'
+		item.doneAt = at
 	}
 }

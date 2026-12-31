@@ -5,18 +5,25 @@ import {
 	PARTS,
 	type Part,
 	SIZES,
-	type Subtask,
 	type Task,
 } from '@/board-model.js'
+import {
+	type Item,
+	isOnly,
+	isPart,
+	isPiece,
+	itemName,
+	itemsOf,
+} from '@/items.js'
 import { partReportPath, partReportProblems } from '@/part-report.js'
 import {
+	crossingItems,
 	isDelivery,
-	isPart,
 	PART_RULES,
 	partsFor,
-	subtaskOf,
 	waitingOn,
 } from '@/parts.js'
+import { isPlace, sharedPlace } from '@/places.js'
 import type { Check, CheckContext, Violation } from '@/types.js'
 
 import { conclude } from '@/checks/conclude.js'
@@ -62,7 +69,7 @@ async function discoveryProblem(
 }
 
 /** What is wrong with where one part stands. */
-function statusProblems(subtask: Subtask): string[] {
+function statusProblems(subtask: Item): string[] {
 	const { doneAt, startedAt, status } = subtask
 	const known = (PART_STATUSES as readonly unknown[]).includes(status)
 
@@ -86,79 +93,177 @@ function statusProblems(subtask: Subtask): string[] {
 			]
 }
 
-/** What is wrong with the parts of one delivery. */
+/** Where a part comes in the list: the pieces are side by side, in any order. */
+function orderOf(part: Part): number {
+	return isPiece(part) ? PARTS.indexOf('backend') : PARTS.indexOf(part)
+}
+
+/** Why the list has not the items the impact asks for, or nothing when it has. */
+function listProblem(task: Task): string | undefined {
+	const parts = itemsOf(task).map(({ part }) => part)
+	const expected = partsFor(task)
+	const isComplete = expected.every((part) => parts.includes(part))
+	const isAsked = parts.every((part) => expected.includes(part))
+	const isOrdered = parts.every((part, index) => {
+		const before = parts[index - 1]
+
+		return (
+			before === undefined ||
+			orderOf(before) < orderOf(part) ||
+			(isPiece(before) && isPiece(part))
+		)
+	})
+
+	return isComplete && isAsked && isOrdered
+		? undefined
+		: `has the parts ${parts.join(', ') || 'none'}, and its impact asks for ${expected.join(', ')} — each once, in that order, and only backend and frontend may have several items, side by side`
+}
+
+/** What is wrong with how one item is written: its id, its title, its places. */
+function shapeProblems(task: Task, item: Item, index: number): string[] {
+	const { id, part, places, title } = item
+	const owes = !isOnly(task, item)
+	const expected = `${task.id}.${index + 1}`
+	const isTitled = typeof title === 'string' && title.trim() !== ''
+	const isPlaced =
+		Array.isArray(places) && places.length > 0 && places.every(isPlace)
+
+	return [
+		...((owes || id !== undefined) && id !== expected
+			? [
+					`item ${index + 1} has id ${JSON.stringify(id ?? null)}, not ${expected} — an id is the task and the place in the list`,
+				]
+			: []),
+		...((owes || title !== undefined) && !isTitled
+			? [
+					`item ${index + 1} (${part}) has no title — it says what it delivers, in the product's words`,
+				]
+			: []),
+		...((owes || places !== undefined) && isPiece(part) && !isPlaced
+			? [
+					`item ${index + 1} (${part}) has no places — they are the folders only it writes, from the repository's root`,
+				]
+			: []),
+		...(places !== undefined && !isPiece(part)
+			? [
+					`item ${index + 1} (${part}) has places — only a piece of the code has`,
+				]
+			: []),
+	]
+}
+
+/** The items at work that write in the same place as this one, each pair once. */
+function crossingProblems(task: Task, item: Item): string[] {
+	const items = itemsOf(task)
+
+	return crossingItems(task, item)
+		.filter((other) => items.indexOf(other) > items.indexOf(item))
+		.map(
+			(other) =>
+				`${itemName(task, item)} and ${itemName(task, other)} are doing at the same time and both write ${sharedPlace(item.places ?? [], other.places ?? [])} — one waits for the other, or their places part`,
+		)
+}
+
+/** What is wrong with when an item opened. */
+function orderProblems(task: Task, item: Item): string[] {
+	const name = itemName(task, item)
+	const waiting = waitingOn(task, item.part).map((before) =>
+		itemName(task, before),
+	)
+	const changed = itemsOf(task).filter(
+		({ doneAt, part }) =>
+			PART_RULES[item.part].after.includes(part) &&
+			doneAt !== undefined &&
+			(item.startedAt ?? '') < doneAt,
+	)
+
+	return [
+		...(waiting.length > 0
+			? [
+					`${name} started before ${waiting.join(' and ')} — a part opens with the gates of the ones before it green`,
+				]
+			: []),
+		...changed.map(
+			(before) =>
+				`${name} started before ${itemName(task, before)} was done (${before.doneAt}) — what it was built on changed after it`,
+		),
+	]
+}
+
+/** What is wrong with the report a done item closed on. */
+async function reportProblems(
+	context: CheckContext,
+	task: Task,
+	item: Item,
+): Promise<string[]> {
+	const path = partReportPath(task, item)
+	const kept = context.files.includes(path)
+	let report: unknown
+
+	try {
+		report = kept ? JSON.parse(await context.read(path)) : undefined
+	} catch {
+		report = undefined
+	}
+
+	return partReportProblems(report, task, item).map(
+		(text) => `${itemName(task, item)} is done, and ${text}`,
+	)
+}
+
+/** What is wrong with the items of one delivery. */
 async function partProblems(
 	context: CheckContext,
 	task: Task,
-	subtasks: Subtask[],
 ): Promise<string[]> {
-	const names = subtasks.map((subtask) => subtask?.part)
-	const expected = partsFor(task)
+	const items = itemsOf(task)
+	const list = listProblem(task)
+	const written = items.flatMap((item, index) =>
+		shapeProblems(task, item, index),
+	)
 
-	if (names.join() !== expected.join()) {
+	if (list || written.length > 0) {
 		return [
-			`has the parts ${names.join(', ') || 'none'}, and its impact asks for ${expected.join(', ')} — they are ${PARTS.join(', ')}, in that order, and the impact says which`,
+			...(list
+				? [
+						list,
+					]
+				: []),
+			...written,
 		]
 	}
 
 	const problems: string[] = []
 
-	for (const subtask of subtasks) {
-		const part = subtask.part as Part
-		const where = `${part} `
+	for (const item of items) {
+		const name = itemName(task, item)
 
-		problems.push(...statusProblems(subtask).map((text) => where + text))
+		problems.push(...statusProblems(item).map((text) => `${name} ${text}`))
 
-		if (subtask.status === 'open') {
+		if (item.status === 'open') {
 			if (task.status === 'done') {
-				problems.push(`is done and its ${part} part is open`)
+				problems.push(`is done and its ${name} part is open`)
 			}
 
 			continue
 		}
 
 		if (task.status === 'open') {
-			problems.push(`is open and its ${part} part has started`)
+			problems.push(`is open and its ${name} part has started`)
 		}
 
-		if (task.status === 'done' && subtask.status === 'doing') {
-			problems.push(`is done and its ${part} part is still doing`)
+		if (task.status === 'done' && item.status === 'doing') {
+			problems.push(`is done and its ${name} part is still doing`)
 		}
 
-		const waiting = waitingOn(task, part)
+		problems.push(...orderProblems(task, item))
 
-		if (waiting.length > 0) {
-			problems.push(
-				`${where}started before ${waiting.join(' and ')} — a part opens with the gates of the ones before it green`,
-			)
+		if (item.status === 'doing') {
+			problems.push(...crossingProblems(task, item))
 		}
 
-		for (const before of PART_RULES[part].after) {
-			const { doneAt } = subtaskOf(task, before) ?? {}
-
-			if (doneAt && (subtask.startedAt ?? '') < doneAt) {
-				problems.push(
-					`${where}started before ${before} was done (${doneAt}) — what it was built on changed after it`,
-				)
-			}
-		}
-
-		if (subtask.status === 'done') {
-			const path = partReportPath(task.id ?? '', part)
-			const kept = context.files.includes(path)
-			let report: unknown
-
-			try {
-				report = kept ? JSON.parse(await context.read(path)) : undefined
-			} catch {
-				report = undefined
-			}
-
-			problems.push(
-				...partReportProblems(report, task.id ?? '', subtask).map(
-					(text) => `${where}is done, and ${text}`,
-				),
-			)
+		if (item.status === 'done') {
+			problems.push(...(await reportProblems(context, task, item)))
 		}
 	}
 
@@ -166,8 +271,9 @@ async function partProblems(
 }
 
 /**
- * `BRD-11`, `BRD-12` — a delivery's parts open one after the other, each on the
- * green gates of the one before.
+ * `BRD-11`, `BRD-12` — a delivery is one contract, the pieces of its code and
+ * one proof. The pieces wait for the contract and run side by side, each in its
+ * own places; the proof waits for all of them, each on its green gates.
  *
  * A task with no `subtasks`, `mode` or `size` is a small change and nothing here
  * reads it. What a person owes in each mode is `plan-approved`'s.
@@ -234,16 +340,12 @@ export const deliveryParts: Check = {
 			if (!isList || !task.subtasks?.every((entry) => isPart(entry?.part))) {
 				flag(
 					'BRD-11',
-					`has subtasks that are not a list of { part, status } — a part is ${PARTS.join(', ')}`,
+					`has subtasks that are not a list of { part, status }, with { id, title, places } where a part has several — a part is ${PARTS.join(', ')}`,
 				)
 				continue
 			}
 
-			for (const problem of await partProblems(
-				context,
-				task,
-				task.subtasks ?? [],
-			)) {
+			for (const problem of await partProblems(context, task)) {
 				flag('BRD-11', `· ${problem}`)
 			}
 		}

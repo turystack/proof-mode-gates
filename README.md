@@ -71,7 +71,10 @@ ref of `--base`, or the `base_sha` of the task's run, or where the branch left
 - A lockfile, `biome.json` or the root `tsconfig` reaches everything. The run
   says so and stays on its scope: the whole project is read by the
   pipeline, every test of it at night.
-- `run --part` reads the changes of its side of the tree.
+- `run --part` reads the changes of its item: a piece, the files in its `places`
+  (its side of the tree when it names none); the `e2e`, every change of the work.
+  The typecheck is of the whole package, so two pieces in one package see each
+  other's types.
 
 The report keeps the base, the changed files and what each rung read, in `scope`.
 `--dry-run` prints the same.
@@ -127,11 +130,11 @@ task's impact.
 | `bootstrap-complete` | HRN-1 | a harness project has docs, none of it unfilled, and a board file |
 | `board-covers-spec` | BRD-2 | every declared id is named by a live task — one by one or in a range, `ADV-1..ADV-24` — and every task names an id |
 | `board-continuous` | BRD-9 | nothing deleted; history born `open`, ISO dates, a `by`, and only the legal moves (`done`, `superseded` are final); a successor that is not itself superseded; a task done at HEAD keeps its covers, impact and cases, and covers nothing its last delivery did not claim |
-| `task-shape` | BRD-1, 2, 5, 7, HRN-59 | the board's project (the root `package.json`'s `name`), covers against declared ids, case ids/level/state/proves; under BRD-7 title, intent, a domain that is a folder under `content/domains/`, `impact.rules` naming declared rules, `dependsOn` (on the board, no cycle, not superseded, and done before the start: on a delivery, before each part it holds — never `contract` nor `frontend-draft`, and `frontend` only until the contract of the dependency is `done`, or the whole of one with no contract), `blockedBy`, and every text field text — the Board page prints it |
+| `task-shape` | BRD-1, 2, 5, 7, HRN-59 | the board's project (the root `package.json`'s `name`), covers against declared ids, case ids/level/state/proves; under BRD-7 title, intent, a domain that is a folder under `content/domains/`, `impact.rules` naming declared rules, `dependsOn` (on the board, no cycle, not superseded, and done before the start: on a delivery, before each part it holds — never `contract` nor `frontend-draft`, `frontend` only until the contract of the dependency is `done`, `backend` until its code is, and `e2e` until the whole of it is), `blockedBy`, and every text field text — the Board page prints it |
 | `plan-approved` | BRD-8, HRN-35 | the one approval of the list, on each started task: `approvedBy` a name, `approvedAt` no later than its first `doing` or `done`; the lists of its impact (`rules` may be left out: they are the rule ids it covers); a started task with a screen or an operation carries `designValidatedBy` and `designValidatedAt` |
 | `task-cases` | BRD-5 | a live task has cases, each with an id, a level, and its text — or `from`, the file and id of the case on the review bar (`.review/cases/orders.json#refund-partial`), which is then where the text is read |
 | `cases-approved` | BRD-6, HRN-35 | every `from` of a task not done yet, in the file it names: answered `right` for the text it has now, or a `default`; a task being built with a screen has cases from the bar, and no other decision is pending or wrong on the same `path` of that file |
-| `delivery-parts` | BRD-11, BRD-12 | a delivery: exactly the parts its impact asks for, in order; each started after the ones before it, and after the person's yes; `done` only with `reports/T-n/<part>.json` green, newer than its start; a `mode` and a `size`. A medium or large task, flat or not, names in `discovery` a row of *Por que existe* with its four cells answered. Skipped on a board of only small or unsized flat tasks |
+| `delivery-parts` | BRD-11, BRD-12 | a delivery: exactly the parts its impact asks for, in order, `backend` and `frontend` with one item or more; `id`, `title` and `places` right, and owed where a part has several; each item started after the ones it waits for, never two `doing` with `places` that cross; `done` only with its own report green, newer than its start; a `mode` and a `size`. A medium or large task, flat or not, names in `discovery` a row of *Por que existe* with its four cells answered. Skipped on a board of only small or unsized flat tasks |
 | `contract-frozen` | HRN-39 | for a task being built with a validated Design and no recorded run: the contract's files equal `designValidatedCommit` (without it, the merge-base with the default branch), unless `contractChangeApprovedBy` and `contractChangeApprovedAt` are on the task |
 | `delivery-reviewed` | HRN-51 | a done task's last delivery names its `review`: the JSON `turystack-code-review` answers, with a `reviewed_commit`, `complete` and the verdict `clean` |
 | `board-report-linked` | BRD-3 | a delivery only on a done task, dated on or after its start, pointing at a gate report whose `task.id` is that task |
@@ -568,19 +571,25 @@ turystack-proof run-event --task T-12 --agent framer --kind start --part backend
 turystack-proof run --task T-12 --part backend   # only that part's gates; its lead can then finish
 turystack-proof run --task T-12,T-13 --part contract   # the gates once, a report for each task
 turystack-proof run --task T-12 --part backend --dry-run   # lists its rungs and gates; runs and writes nothing
+turystack-proof run-event --task T-48 --agent finisher --kind start --part T-48.4 --doing 'the order on the phone'   # one piece of several
+turystack-proof run --task T-48 --part T-48.4   # reads only its places, into reports/T-48/4.json
 ```
 
 ```text
 ━━━ 🏗  acme ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Deliveries  ████░░░░░░░░░░░░░░░░  2 of 13
-  🔵 3 working   🟡 0 wait for you   🔴 0 failed   ✅ 2 done
+  🔵 4 working   🟡 0 wait for you   🔴 0 failed   ✅ 2 done
 
-🔵 T-12  Cancelar um pedido pago                   ██░░░░░░░░  1/5 · talk · Pedidos
-   ├─ ✅ 1 contract                   🔨 Framer        done · took 20m
-   ├─ 🔵 2 frontend without contract  🎨 Finisher      the cancel dialog · for 32m
-   ├─ 🔵 3 backend                    🔨 Framer        cancel an order · for 12m
-   ├─ ⚪ 4 frontend                   🎨 Finisher      after 2
-   └─ ⚪ 5 screen E2E                 🧪 Commissioner  after 3 and 4
+🔵 T-12  Cancelar um pedido pago                   ████░░░░░░  2/6 · talk · Pedidos
+   ✅ T-12.1  O contrato              🔨 Framer        done · took 20m
+   API  1/2
+      ✅ T-12.2  Cancelar o pedido    🔨 Framer        done · took 41m
+      🔵 T-12.5  Avisar quem comprou  🔨 Framer        the e-mail · for 12m
+   console  0/1
+      🔵 T-12.3  O pedido no console  🎨 Finisher      the cancel dialog · for 32m
+   iPhone  0/1
+      🔵 T-12.4  O pedido no celular  🎨 Finisher      the cancel sheet · for 9m
+   🔒 T-12.6  E2E and proofs          🧪 Commissioner  3 pieces left
 
 👷 Working now
    🎨 Finisher  W-1 the button is blue  painting the button · for 3m
@@ -593,14 +602,14 @@ turystack-proof run --task T-12 --part backend --dry-run   # lists its rungs and
 
 📋 Next
    ⚪ T-15  Extrato do mês    contract ready to start
-   ⚪ T-13  Plano pela loja   contract ready to start · backend after T-12
+   ⚪ T-13  Plano pela loja   contract ready to start · backend after T-12 code
    ⚪ T-16  Limpar rascunhos  after T-12
 ```
 
 A section with no line is left out. `Deliveries` counts the tasks with `subtasks`,
 without the superseded; `Next` lists the approved ones nobody started, eight at
 most, first the ones whose contract may start. 🔵 at work · ✅ done · ⚪ open ·
-🟡 waits for the person, or blocked ·
+🟡 waits for the person, or blocked · 🔒 the proof, while a piece is left ·
 🔴 failed, or stopped at the third failure. `--task` adds each agent's part and
 what the run decided.
 
@@ -630,18 +639,47 @@ that says nothing decides nothing, `certifier` is never marked, and an impact th
 grows during the work brings its agent back. Who the impact calls for and still
 has nothing to do is `na`, with a reason.
 
-On a delivery the lead's `start` names one part: the contract is an instruction of
-its own. A task in `dependsOn` never holds `contract` nor `frontend-draft`; it holds
-`frontend` until its contract is `done`, and the other parts until it is.
+An approved scope is one task, and its `subtasks` are the items of the work: the
+contract, whole; the pieces of the code, `backend` and `frontend`, as many as the
+work has; and the proof, `e2e`, last. `contract`, `frontend-draft` and `e2e` have
+one item at most, the pieces are side by side in any order, and the impact says
+which parts there are: `frontend-draft` only in `together`, and `e2e` when it has screens, operations, effects or a schedule.
 
-The lead's `start` and `finish` move the part on the board, and
-`finish` asks for the green report of the part instead of rungs and evidence. A
-part that starts again opens the ones built on it. `certifier` starts when every
-part is `done`, and `close` needs it `passed`. A part's report has its own rungs
-alone, all of them `pass`, and only the structure findings of its side of the
-tree. For each rung it runs `<script>:backend`, `<script>:frontend` or
-`<script>:e2e` when the root `package.json` has it, `api:e2e` for the backend's
-E2E, and the whole script otherwise.
+```json
+"subtasks": [
+  { "id": "T-48.1", "part": "contract", "title": "O contrato", "status": "done", "startedAt": "…", "doneAt": "…" },
+  { "id": "T-48.2", "part": "backend", "title": "Cancelar o pedido", "places": ["domains/sales", "apps/api/src/controllers/order"], "status": "doing", "startedAt": "…" },
+  { "id": "T-48.3", "part": "frontend", "title": "O pedido no console", "places": ["apps/console"], "status": "open" },
+  { "id": "T-48.4", "part": "frontend", "title": "O pedido no celular", "places": ["apps/store/ios"], "status": "open" },
+  { "id": "T-48.5", "part": "e2e", "title": "E2E and proofs", "status": "open" }
+]
+```
+
+`id` is the task and the place in the list, `title` is in the product's words, and
+`places` are the folders only that piece writes while others are at work. The three
+are owed when the part has several items; a part with one may leave them out, and is
+then `{ "part": "backend", "status": "open" }`. A new piece goes after the others:
+in the middle it would change their ids.
+
+`--part` is the part's name when it has one item, and the item's id when it has
+several. A piece waits for the contract, and for a piece at work in the same place;
+the proof waits for every piece. A task in `dependsOn` never holds `contract` nor
+`frontend-draft`; it holds `frontend` until its contract is `done`, `backend` until
+all its code is, and `e2e` until the whole of it is.
+
+An agent has one record per item, so two `finisher` work at once. A move names its
+item with `--part` when the agent has several at work, and `--route-to` and
+`--blocks` take an item's id in the place of an agent's name.
+
+The lead's `start` and `finish` move the item on the board, and
+`finish` asks for the green report of the item instead of rungs and evidence. An
+item that starts again opens the ones built on it. `certifier` starts when every
+item is `done`, and `close` needs it `passed`. An item's report,
+`reports/T-48/backend.json` or `reports/T-48/2.json` for one of several, has its
+own rungs alone, all of them `pass`, and only the structure findings in its files:
+`typecheck` and `structure` for the contract and the draft, `test` with them for a
+piece, and `e2e` for the proof alone, with the suites of the API and of the screens
+that everything the work changed reaches. No E2E closes a piece.
 
 The agents, by part: `architect` product, `mason` data, `framer` domain,
 `plumber` routes and events, `inspector` security, `surveyor` contract,
@@ -656,15 +694,15 @@ or `--base`: what committed work is measured from. Where HEAD left it is kept as
 
 | `--kind` | What it records |
 |---|---|
-| `start --doing <text> [--part <part>] [--files <glob>…] [--covers <name>…]` | the agent runs, doing that (one line, up to 100 characters), on its slice; `--covers` is `framer`'s, on a small change: it takes `mason`, `plumber` or `surveyor` and owes their proof; refused before its upstream is passed or n/a, or when the slice overlaps a running agent's |
+| `start --doing <text> [--part <part\|T-n.m>] [--files <glob>…] [--covers <name>…]` | the agent runs, doing that (one line, up to 100 characters), on its slice; `--covers` is `framer`'s, on a small change: it takes `mason`, `plumber` or `surveyor` and owes their proof; refused before its upstream is passed or n/a, or when the slice overlaps a running agent's |
 | `rung --rung <name> -- <cmd…>` | runs the command (no shell, outside the lock) and records its exit; files the branch changed since the base, committed or not, outside every slice become `out_of_scope`. Refused, without running, when neither the base nor `base_sha` resolves |
 | `evidence --evidence-kind test\|gate\|report\|capture --ref <file[:line]>` | what proves the work; a file inside the project |
-| `finish` | `passed` only on this attempt's rungs and evidence: every latest exit 0, and what the part owes — `test` (`mason`, `framer`), `test` and a `capture` (`finisher`), `e2e` and `typecheck` (`plumber`), `e2e` (`surveyor`, where the real OpenAPI is compared with the contract, and `commissioner`), `structure` and a `report` (`architect`, `inspector`, `certifier`) |
-| `fail --reason <r> --route-to <id>` | back to the owner of the root cause; cycle + 1, every agent downstream back to pending; the third routed failure stops the run at `pending-hitl` |
+| `finish` | `passed` only on this attempt's rungs and evidence: every latest exit 0, and what the part owes — `test` (`mason`, `framer`), `test` and a `capture` (`finisher`), `e2e` and `typecheck` (`plumber`), `e2e` (`surveyor`, where the real OpenAPI is compared with the contract, and `commissioner`), `structure` and a `report` (`architect`, `inspector`, `certifier`). Who helps on an item of a delivery owes only the rungs that prove the item |
+| `fail --reason <r> --route-to <id\|T-n.m>` | back to the owner of the root cause, or to who leads that item; cycle + 1, every agent downstream back to pending; the third routed failure stops the run at `pending-hitl` |
 | `resume --by <person> --reason <decision> --route-to <id>` | the only way out of `pending-hitl`; records the person named (it cannot prove who typed it) |
 | `na --reason <r>` | the part does not apply; `--agent plumber surveyor` marks several with one reason, all or none |
 | `block --reason <r>` | the part cannot go on |
-| `question` · `answer` | a decision the docs does not make; only the agents it `--blocks` stop |
+| `question` · `answer` | a decision the docs does not make; only the agents, or the items, it `--blocks` stop |
 | `gap --symbol <s> [--close]` · `scope --file <f> --decision accepted\|reverted` | a missing contract symbol; the decision on an out-of-scope file |
 | `rebase --base <ref>` | `foreman` only: a new base, verified as a commit |
 | `close` | `done` only with every agent passed or n/a, a PR, and no open question, gap or undecided file |

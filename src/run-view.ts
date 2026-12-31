@@ -1,12 +1,7 @@
 import type { Task } from '@/board-model.js'
+import { TITLE_WIDTH, titleOf } from '@/panel-delivery.js'
 import { AGENT_MARK, agentLabel, MARK, runMark } from '@/panel-marks.js'
-import {
-	rows,
-	section,
-	sectionsOf,
-	TITLE_WIDTH,
-	titleOf,
-} from '@/panel-sections.js'
+import { rows, section, sectionsOf } from '@/panel-sections.js'
 import {
 	deliveriesOf,
 	type NextDelivery,

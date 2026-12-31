@@ -49,8 +49,9 @@ describe('the sections of the panel', () => {
 		expect(sections.working).toBe(1)
 		expect(sections.blocks).toEqual([])
 		expect(sections.deliveries.slice(2)).toEqual([
-			'   ├─ 🔵 1 contract  🔨 Framer  the routes · for 12m',
-			'   └─ ⚪ 3 backend   🔨 Framer  after 1',
+			'   🔵 contract    🔨 Framer  the routes · for 12m',
+			'   API  0/1',
+			'      ⚪ backend  🔨 Framer  after contract',
 		])
 	})
 
@@ -82,7 +83,7 @@ describe('the sections of the panel', () => {
 		])
 		expect(deliveries[1]).toMatch(/^🔴 T-1 {2}cancel an order/)
 		expect(deliveries[2]).toBe(
-			'   ├─ 🔴 1 contract  🔨 Framer  stopped · the types do not match',
+			'   🔴 contract    🔨 Framer  stopped · the types do not match',
 		)
 	})
 })

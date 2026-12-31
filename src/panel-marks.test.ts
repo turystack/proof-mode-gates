@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { Subtask, Task } from '@/board-model.js'
-import { agentLabel, partMark, runMark } from '@/panel-marks.js'
+import type { Task } from '@/board-model.js'
+import type { Item } from '@/items.js'
+import { agentLabel, itemMark, runMark } from '@/panel-marks.js'
 import { AGENT_IDS, agentOf, newRun, type Run } from '@/run-model.js'
 
 const NOW = new Date('2026-10-30T10:00:00Z')
@@ -65,12 +66,12 @@ describe('the marks of the panel', () => {
 			run: Run = working(),
 			change: Partial<Task> = {},
 		) => {
-			const subtask: Subtask = {
+			const subtask: Item = {
 				part: 'backend',
 				status,
 			}
 
-			return partMark(
+			return itemMark(
 				run,
 				{
 					...task,
@@ -79,7 +80,6 @@ describe('the marks of the panel', () => {
 					],
 					...change,
 				},
-				'backend',
 				subtask,
 			)
 		}

@@ -50,10 +50,16 @@ Usage:
   turystack-proof run [--out <dir>]      the ladder, in order, on what changed since
                                          the base and what depends on it, then the
                                          report; the whole project is the pipeline's
-  turystack-proof run --task T-n --part <part>
-                                         only the gates of one part of a delivery
-                                         (contract, frontend-draft, backend,
-                                         frontend, e2e), into reports/T-n/<part>.json;
+  turystack-proof run --task T-n --part <part|T-n.m>
+                                         only the gates of one item of a delivery:
+                                         the part's name (contract, frontend-draft,
+                                         backend, frontend, e2e) when it has one
+                                         item, into reports/T-n/<part>.json, or the
+                                         item's id when it has several, into
+                                         reports/T-n/<m>.json. A piece reads only
+                                         the files in its places and runs no E2E;
+                                         e2e runs the ones of the API and of the
+                                         screens, for all that changed;
                                          --task T-2,T-3 runs them once and writes
                                          a report for each, red if any is red
   turystack-proof run --dry-run          each rung, with the files or packages it
@@ -86,21 +92,27 @@ agent (${RUNS_DIRECTORY}/<id>/run.json, turystack-harness 05-implementation.md):
                                           defect, a change of look. Prints its
                                           id, W-n; only who works is part of it
   turystack-proof run-event --task <id> --agent <name> --kind <kind> [...]
-      start --doing <text> [--part <part>] [--files <glob>...] [--covers <name>...]
+      start --doing <text> [--part <part|T-n.m>] [--files <glob>...] [--covers <name>...]
                                           the agent runs, on its slice of the plan;
                                           only once every agent upstream of it in
                                           the flow is passed or n/a; on a small
                                           change framer covers mason, plumber,
                                           surveyor, and owes their proof. On a
-                                          delivery, --part says which one: framer
+                                          delivery, --part says which item: framer
                                           leads contract and backend, finisher the
                                           frontend, commissioner the e2e; it moves
-                                          the part on the board, and waits for the
-                                          parts before it and the person's yes. One
-                                          start is one part, the contract first:
-                                          dependsOn never holds it nor the draft,
-                                          and holds the frontend only until the
-                                          contract of each dependency is done
+                                          the item on the board, and waits for the
+                                          person's yes. A piece waits for the
+                                          contract, and for one at work in the same
+                                          place; the e2e, for every piece. Two of
+                                          one agent work at once, each on its item.
+                                          dependsOn never holds the contract nor the
+                                          draft; it holds the frontend until the
+                                          contract of each dependency is done, the
+                                          backend until its code is, and the e2e
+                                          until all of it is
+      any other kind [--part <T-n.m>]     which item it is about, when the agent has
+                                          several at work
       rung --rung <name> -- <command...>  runs the command, records its exit, and
                                           lists files changed since the base
                                           outside every slice - the base ref while
@@ -110,7 +122,9 @@ agent (${RUNS_DIRECTORY}/<id>/run.json, turystack-harness 05-implementation.md):
       finish                              passed only with every last rung exit 0
                                           and evidence; who leads a part passes
                                           on its green report; otherwise exit 1
-      fail --reason <r> --route-to <id>   back to the root cause's owner; cycle+1;
+      fail --reason <r> --route-to <id|T-n.m>
+                                          back to the root cause's owner, or to who
+                                          leads that item; cycle+1;
                                           every passed or running agent downstream
                                           back to pending; the third routed failure
                                           stops the run at pending-hitl
@@ -118,12 +132,12 @@ agent (${RUNS_DIRECTORY}/<id>/run.json, turystack-harness 05-implementation.md):
                                           one reason. On a task with no parts, who
                                           its impact gives no work is n/a from the start
       block --reason <r>
-      question --id Q-n --text <t> --option <o>... [--blocks <id>...]
+      question --id Q-n --text <t> --option <o>... [--blocks <id|T-n.m>...]
       answer --id Q-n --answer <t> [--decided-as <docs id>]
       gap --symbol <s> [--close] · scope --file <f> --decision accepted|reverted
       close                               done only with every agent passed or n/a,
                                           a pull request and nothing undecided
-      resume --by <person> --reason <decision> --route-to <id>
+      resume --by <person> --reason <decision> --route-to <id|T-n.m>
                                           only from pending-hitl; records the
                                           decision of the person named (it cannot
                                           prove who typed it); cycle back to 1

@@ -4,6 +4,7 @@ import {
 	lastDelivery,
 	needsDesign,
 } from '@/board-model.js'
+import { itemName } from '@/items.js'
 import type { Ledger, LedgerEntry } from '@/ledger.js'
 import { inBackoff, retriesAt } from '@/ledger.js'
 import {
@@ -11,7 +12,7 @@ import {
 	CONTRACT_READY,
 	heldNote,
 	isDelivery,
-	startableParts,
+	startableItems,
 } from '@/parts.js'
 import { hashOf, hashOfAll } from '@/spec-hash.js'
 import type { CheckContext } from '@/types.js'
@@ -112,9 +113,11 @@ async function readLedger(
 
 /** Which parts of a delivery may start now, the contract first, and what holds the next. */
 function openParts(tasks: Task[], task: Task): string {
-	const ready = startableParts(tasks, task)
-	const contract = ready.includes('contract')
-	const others = ready.filter((part) => part !== 'contract')
+	const ready = startableItems(tasks, task)
+	const contract = ready.some(({ part }) => part === 'contract')
+	const others = ready
+		.filter(({ part }) => part !== 'contract')
+		.map((item) => itemName(task, item))
 	const held = heldNote(tasks, task)
 
 	return [
@@ -296,7 +299,7 @@ export async function next(
 	/** The deliveries whose contract may start: first among their kind (`HRN-59`). */
 	const contractFirst = new Set(
 		tasks.flatMap((task, index) =>
-			startableParts(tasks, task).includes('contract')
+			startableItems(tasks, task).some(({ part }) => part === 'contract')
 				? [
 						labelOf(task, index),
 					]
@@ -431,7 +434,7 @@ export async function next(
 		const pending = (task.dependsOn ?? []).filter((id) => !done.has(id))
 
 		// A delivery held by another still opens the parts that one does not hold.
-		if (pending.length > 0 && startableParts(tasks, task).length === 0) {
+		if (pending.length > 0 && startableItems(tasks, task).length === 0) {
 			rows.push({
 				actionable: false,
 				contentHash,

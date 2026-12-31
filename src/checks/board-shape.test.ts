@@ -308,7 +308,29 @@ describe('task-shape · every field means what it says', () => {
 				contractDone,
 			),
 		).toEqual([
-			expect.stringMatching(/which is doing, and its backend started/),
+			expect.stringMatching(/whose code is not done, and its backend started/),
+		])
+		const builtNotProved = {
+			subtasks: parts('done', 'done', 'done', 'done', 'doing'),
+		}
+
+		expect(
+			await early(
+				{
+					subtasks: parts('done', 'done', 'doing', 'doing'),
+				},
+				builtNotProved,
+			),
+		).toEqual([])
+		expect(
+			await early(
+				{
+					subtasks: parts('done', 'done', 'done', 'done', 'doing'),
+				},
+				builtNotProved,
+			),
+		).toEqual([
+			expect.stringMatching(/which is doing, and its e2e started/),
 		])
 		expect(
 			await early(

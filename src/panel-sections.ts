@@ -1,37 +1,22 @@
-import type { Part, Subtask, Task } from '@/board-model.js'
-import {
-	AGENT_MARK,
-	agentLabel,
-	MARK,
-	owedNow,
-	partMark,
-	runMark,
-} from '@/panel-marks.js'
+import type { Task } from '@/board-model.js'
+import { itemsOf } from '@/items.js'
+import { deliveryLines, TITLE_WIDTH, titleOf } from '@/panel-delivery.js'
+import { AGENT_MARK, agentLabel, MARK, owedNow } from '@/panel-marks.js'
 import {
 	BOLD,
 	DIM,
-	oneLine,
 	type Paint,
 	padVisible,
-	progressBar,
 	shorten,
 	span,
 	widest,
 } from '@/panel-text.js'
 import {
-	heldBy,
-	heldText,
-	isPart,
-	PART_RULES,
-	partNumber,
-	waitingOn,
-} from '@/parts.js'
-import {
 	AGENTS,
 	type AgentRun,
 	agentName,
-	agentOf,
 	currentAttempt,
+	isHeldBy,
 	isInvolved,
 	latestRungs,
 	type Run,
@@ -41,9 +26,6 @@ import {
 
 /** The sections both panels share: the deliveries, and who works, waits and finished. */
 
-export const TITLE_WIDTH = 40
-const BAR_WIDTH = 10
-
 /** The parts an agent answers for, in the order of the work. */
 function phasesOf(agent: AgentRun, own: boolean): string {
 	return AGENTS.filter(
@@ -51,10 +33,6 @@ function phasesOf(agent: AgentRun, own: boolean): string {
 	)
 		.map(({ phase }) => phase)
 		.join(', ')
-}
-
-export function titleOf(run: Run, task: Task | undefined): string {
-	return oneLine(run.title ?? task?.title ?? '')
 }
 
 export type Row = {
@@ -136,9 +114,7 @@ function waitOf(run: Run, task: Task | undefined, agent: AgentRun): string {
 		({ status }) => status !== 'done',
 	).length
 
-	const question = run.questions.find(
-		({ blocks, status }) => status === 'open' && blocks.includes(agent.id),
-	)
+	const question = run.questions.find((entry) => isHeldBy(entry, agent))
 
 	if (question) {
 		return `for the answer to ${question.id}`
@@ -165,147 +141,11 @@ function waitOf(run: Run, task: Task | undefined, agent: AgentRun): string {
 	return agent.reason ? `${place} · ${agent.reason}` : place
 }
 
-/** What one part says: how long it took, who is on it, or what it waits for. */
-function partSays(
-	run: Run,
-	tasks: Task[],
-	task: Task,
-	part: Part,
-	subtask: Subtask,
-	now: Date,
-): string {
-	const { doneAt, startedAt, status } = subtask
-
-	if (status === 'done') {
-		return `done · took ${span(startedAt, doneAt, now)}`
-	}
-
-	const lead = agentOf(run, PART_RULES[part].lead)
-	const question = run.questions.find(
-		(entry) => entry.status === 'open' && entry.blocks.includes(lead.id),
-	)
-
-	if (status === 'doing') {
-		if (question) {
-			return `waits for the answer to ${question.id}`
-		}
-
-		return lead.status === 'running' && lead.part === part
-			? doingOf(lead, now)
-			: `stopped · ${lead.reason ?? 'nobody is on it'}`
-	}
-
-	const waiting = waitingOn(task, part)
-	// What a part before this one already waits for is said there.
-	const held = heldBy(tasks, task, part).filter(
-		(id) => !waiting.some((before) => heldBy(tasks, task, before).includes(id)),
-	)
-	const after = [
-		...waiting.map(partNumber),
-		...(held.length > 0
-			? [
-					oneLine(heldText(tasks, part, held)),
-				]
-			: []),
-	]
-	const owed = owedNow(task, part, subtask)
-	const holds = [
-		...(after.length > 0
-			? [
-					`after ${after.join(' and ')}`,
-				]
-			: []),
-		...(owed.length > 0
-			? [
-					`waits for you: ${owed.join(', ')}`,
-				]
-			: []),
-	]
-
-	return holds.join(' · ') || 'ready to start'
-}
-
-type NamedPart = {
-	part: Part
-	subtask: Subtask
-}
-
-function namedParts(task: Task): NamedPart[] {
-	return (task.subtasks ?? []).flatMap((subtask) =>
-		isPart(subtask.part)
-			? [
-					{
-						part: subtask.part,
-						subtask,
-					},
-				]
-			: [],
-	)
-}
-
-/** The lead of a part, and whoever helps on it now. */
-function peopleOn(run: Run, part: Part): string {
-	const { lead } = PART_RULES[part]
-	const helpers = run.agents.filter(
-		({ id, part: on, status }) =>
-			on === part && status === 'running' && id !== lead,
-	)
-
-	return [
-		lead,
-		...helpers.map(({ id }) => id),
-	]
-		.map(agentLabel)
-		.join(', ')
-}
-
-/** A delivery with its parts: who has each one, and what waits for what. */
-function deliveryLines(
-	run: Run,
-	tasks: Task[],
-	task: Task,
-	now: Date,
-	paint: Paint,
-): string[] {
-	const subtasks = task.subtasks ?? []
-	const done = subtasks.filter(({ status }) => status === 'done').length
-	const named = namedParts(task).map(({ part, subtask }) => ({
-		part,
-		subtask,
-		title: `${partNumber(part)} ${PART_RULES[part].title}`,
-		who: peopleOn(run, part),
-	}))
-	const titles = widest(named.map(({ title }) => title))
-	const people = widest(named.map(({ who }) => who))
-	const title = padVisible(
-		shorten(titleOf(run, task), TITLE_WIDTH),
-		TITLE_WIDTH,
-	)
-	const facts = [
-		`${done}/${subtasks.length}`,
-		task.mode,
-		task.milestone,
-	]
-		.flatMap((fact) => (fact ? oneLine(fact) : []))
-		.join(' · ')
-
-	return [
-		`${runMark(run)} ${paint(`${run.task}  ${title}`, BOLD)}  ${progressBar(done, subtasks.length, BAR_WIDTH, paint)}  ${facts}`,
-		...named.map(({ part, subtask, title: name, who }, index) => {
-			const rail = index === named.length - 1 ? '└─' : '├─'
-
-			return `   ${paint(rail, DIM)} ${partMark(run, task, part, subtask)} ${padVisible(name, titles)}  ${paint(padVisible(who, people), BOLD)}  ${partSays(run, tasks, task, part, subtask, now)}`
-		}),
-	]
-}
-
 /** What only the person can move, one line each. */
 function personLines(run: Run, task: Task | undefined): string[] {
 	const owed = new Set(
 		run.delivery && task
-			? namedParts(task).flatMap(({ part, subtask }) =>
-					owedNow(task, part, subtask),
-				)
+			? itemsOf(task).flatMap((item) => owedNow(task, item))
 			: [],
 	)
 
@@ -329,7 +169,7 @@ export type Sections = {
 	/** How many failed, by run: one stopped for the person counts even alone. */
 	failed: number
 	people: string[]
-	/** Everyone at work, on a part or not. */
+	/** Everyone at work, on an item or not. */
 	working: number
 	/** The titled blocks under the deliveries, each after a blank line. */
 	blocks: string[]
@@ -371,13 +211,13 @@ export function sectionsOf(
 		failed += Math.max(count('failed'), run.status === 'pending-hitl' ? 1 : 0)
 
 		for (const agent of involved) {
-			// Its part already says it, with who helps on it.
-			const shownInPart =
+			// Its item already says it, with who helps on it.
+			const shownInItem =
 				run.delivery === true &&
 				task?.subtasks !== undefined &&
 				agent.part !== undefined
 
-			if (shownInPart) {
+			if (shownInItem) {
 				continue
 			}
 

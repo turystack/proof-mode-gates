@@ -200,14 +200,22 @@ export const PART_STATUSES = [
 ] as const
 
 /**
- * One part of a delivery. Who leads it, what it waits for and where its report
- * is all follow from `part`, so none of them is written on the board.
+ * One item of a delivery: the contract, a piece of the code or the proof. Who
+ * leads it, what it waits for and where its report is all follow from `part`, so
+ * none of them is written on the board. `id`, `title` and `places` are owed when
+ * the part has several items (`@/items.js`).
  */
 export type Subtask = {
 	doneAt?: string
+	/** `T-48.2`: the task, and the place in this list. */
+	id?: string
 	part?: string
+	/** The folders only this piece writes while others are at work. */
+	places?: string[]
 	startedAt?: string
 	status?: string
+	/** What it delivers, in the product's words. */
+	title?: string
 }
 
 /**

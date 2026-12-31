@@ -1,10 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
-import { isIsoDate, type Part, type Subtask, type Task } from '@/board-model.js'
+import { isIsoDate, type Part, type Task } from '@/board-model.js'
 import type { ChangeBase, RunScope } from '@/change-scope.js'
 import { runScope, scopeNotes, scopeRecord } from '@/change-scope.js'
-import { isPart, PART_RULES, partStartProblems, subtaskOf } from '@/parts.js'
+import { type Item, isOnly, itemName, itemNamed, unknownItem } from '@/items.js'
+import { itemStartProblems, PART_RULES } from '@/parts.js'
+import { isInside } from '@/places.js'
 import {
 	describeRung,
 	type RunOutcome,
@@ -20,7 +22,8 @@ import { REPORTS_DIRECTORY } from '@/checks/project-root.js'
 import { layerOf } from '@/checks/project-source.js'
 
 /**
- * The gates of one part of a delivery: `turystack-proof run --task T-n --part p`.
+ * The gates of one item of a delivery: `turystack-proof run --task T-n --part p`,
+ * the part's name, or the item's id when the part has several.
  *
  * It is not a delivery's report: it claims no id and closes no task. It says the
  * part can be built on, which is all the next part needs. Several tasks (`--task T-2,T-3`) share
@@ -32,8 +35,12 @@ export const PART_REPORT_SCHEMA = 'turystack.part-report/1'
 export type PartReport = {
 	/** When the gates began: what they read is no newer than this. */
 	at: string
+	/** Which item of the part, when it has several. */
+	item?: string
 	ladder: RungResult[]
 	part: Part
+	/** The folders it read, when the item says which are its own. */
+	places?: string[]
 	/** What a red rung printed. */
 	raw: Record<string, string>
 	schema: typeof PART_REPORT_SCHEMA
@@ -45,24 +52,39 @@ export type PartReport = {
 	task: string
 }
 
-export function partReportPath(task: string, part: Part): string {
-	return `${REPORTS_DIRECTORY}/${task}/${part}.json`
+/** `reports/T-48/backend.json`, or `reports/T-48/2.json` for one item of several. */
+export function partReportPath(task: Task, item: Item): string {
+	const file = isOnly(task, item) ? item.part : item.id?.split('.').at(-1)
+
+	return `${REPORTS_DIRECTORY}/${task.id}/${file}.json`
 }
 
 const SERVER = /^(?:apps\/(?:api|workers)|domains)\//
 const PRODUCT = /^(?:apps|packages)\//
 
+/** What says which files an item answers for. */
+export type Slice = Pick<Item, 'part' | 'places'>
+
 /**
- * Whether a finding is this part's to fix. Two agents work at once, so a red of
- * the other's half-written code must not hold this one.
+ * Whether a file is this item's to answer for: in its places, or on its side of
+ * the tree when it names none. Several agents work at once, so a red of
+ * another's half-written code must not hold this one. The proof reads it all.
  */
 export function ownsFile(
 	context: CheckContext,
-	part: Part,
+	{ part, places }: Slice,
 	file: string,
 ): boolean {
+	if (part === 'e2e') {
+		return true
+	}
+
 	if (part === 'contract') {
 		return isContractPath(file)
+	}
+
+	if (places) {
+		return places.some((place) => isInside(file, place))
 	}
 
 	const server = SERVER.test(file)
@@ -72,9 +94,33 @@ export function ownsFile(
 	return part === 'backend' ? server || (product && !frontend) : frontend
 }
 
+/** Whether a rung of this item runs in that package: one that holds its files. */
+function holdsPackage(
+	context: CheckContext,
+	{ part, places }: Slice,
+	directory: string,
+): boolean {
+	if (places) {
+		return places.some(
+			(place) =>
+				directory === '' ||
+				isInside(directory, place) ||
+				isInside(place, directory),
+		)
+	}
+
+	return ownsFile(
+		context,
+		{
+			part: part === 'contract' ? 'backend' : part,
+		},
+		`${directory}/package.json`,
+	)
+}
+
 function structureOf(
 	context: CheckContext,
-	part: Part,
+	item: Item,
 	results: CheckResult[],
 ): CheckResult[] {
 	return results.map((result) => {
@@ -88,7 +134,7 @@ function structureOf(
 		}
 
 		const violations = result.violations.filter(({ file }) =>
-			ownsFile(context, part, file),
+			ownsFile(context, item, file),
 		)
 
 		return violations.length > 0
@@ -108,19 +154,22 @@ function structureOf(
 /** Why a part's report does not close it, or nothing when it does. */
 export function partReportProblems(
 	value: unknown,
-	task: string,
-	subtask: Subtask,
+	task: Task,
+	item: Item,
 ): string[] {
-	const part = subtask.part as Part
+	const { part, places, startedAt } = item
+	const name = itemName(task, item)
 	const report = (value ?? undefined) as Partial<PartReport> | undefined
 
 	if (
 		report?.schema !== PART_REPORT_SCHEMA ||
-		report.task !== task ||
-		report.part !== part
+		report.task !== task.id ||
+		report.part !== part ||
+		(report.item ?? part) !== name ||
+		String(report.places) !== String(places)
 	) {
 		return [
-			`${partReportPath(task, part)} is no report of this part — \`turystack-proof run --task ${task} --part ${part}\` writes it`,
+			`${partReportPath(task, item)} is no report of this part — \`turystack-proof run --task ${task.id} --part ${name}\` writes it`,
 		]
 	}
 
@@ -136,7 +185,7 @@ export function partReportProblems(
 		return state !== 'pass' && state !== 'n/a'
 	})
 	const dated = isIsoDate(report.at)
-	const stale = !dated || (report.at ?? '') < (subtask.startedAt ?? '')
+	const stale = !dated || (report.at ?? '') < (startedAt ?? '')
 
 	return [
 		...(short.length > 0
@@ -154,13 +203,13 @@ export function partReportProblems(
 
 export async function readPartReport(
 	workingDirectory: string,
-	task: string,
-	part: Part,
+	task: Task,
+	item: Item,
 ): Promise<unknown> {
 	try {
 		return JSON.parse(
 			await readFile(
-				resolve(workingDirectory, partReportPath(task, part)),
+				resolve(workingDirectory, partReportPath(task, item)),
 				'utf8',
 			),
 		)
@@ -199,52 +248,59 @@ type PartOptions = {
 	packageManager: string
 }
 
-/** Why this part of this task cannot be run at all. */
-function refusalOf({ id, task }: AskedTask, name: string): string | undefined {
+/** An item to prove, with its task. */
+type Chosen = {
+	id: string
+	item: Item
+	task: Task
+}
+
+/** The item asked for, or why it cannot be run at all. */
+function chosenOf({ id, task }: AskedTask, name: string): Chosen | string {
 	if (!task) {
 		return `${id || '--task'} is not a task of the board`
 	}
 
-	const subtask = isPart(name) ? subtaskOf(task, name) : undefined
+	const item = itemNamed(task, name)
 
-	if (!isPart(name) || !subtask) {
-		return `${id} has no part ${name || '(none named)'} — its parts are ${task.subtasks?.map(({ part }) => part).join(', ') || 'none: it is a flat task'}`
+	if (!item) {
+		return unknownItem(task, name)
 	}
 
-	const early = partStartProblems(task, name)
+	const early = itemStartProblems(task, item)
 
-	return early.length > 0 ? `${id} · ${name}: ${early.join('; ')}` : undefined
+	return early.length > 0
+		? `${id} · ${name}: ${early.join('; ')}`
+		: {
+				id,
+				item,
+				task,
+			}
 }
 
-/**
- * What changed on the part's side of the tree. The screen E2E is the exception:
- * it answers for a change of the server too, on the suites of the screens.
- */
+/** What changed in the items' files; for the proof, everything that did. */
 function partScope(
 	context: CheckContext,
-	asked: AskedTask[],
-	part: Part,
+	chosen: Chosen[],
 	base: ChangeBase,
 ): Promise<RunScope> {
-	const side = part === 'contract' ? 'backend' : part
-
 	return runScope(context, {
 		base,
-		caseTests: asked.flatMap(({ task }) =>
-			(task?.cases ?? []).flatMap(({ test }) => test ?? []),
+		caseTests: chosen.flatMap(({ task }) =>
+			(task.cases ?? []).flatMap(({ test }) => test ?? []),
 		),
-		changed:
-			part === 'e2e'
-				? context.changed
-				: context.changed.filter((file) => ownsFile(context, part, file)),
-		holds: (dir) => ownsFile(context, side, `${dir}/package.json`),
+		changed: context.changed.filter((file) =>
+			chosen.some(({ item }) => ownsFile(context, item, file)),
+		),
+		holds: (directory) =>
+			chosen.some(({ item }) => holdsPackage(context, item, directory)),
 	})
 }
 
 /** The rungs and gates a part would run, and the reports it would write. */
 async function describePart(
 	context: CheckContext,
-	ids: string[],
+	chosen: Chosen[],
 	part: Part,
 	scope: RunScope,
 	options: PartOptions,
@@ -265,7 +321,7 @@ async function describePart(
 	}
 
 	standardOutput(
-		`\n${ids.map((id) => `  would write ${resolve(context.workingDirectory, partReportPath(id, part))}\n`).join('')}nothing ran\n`,
+		`\n${chosen.map(({ item, task }) => `  would write ${resolve(context.workingDirectory, partReportPath(task, item))}\n`).join('')}nothing ran\n`,
 	)
 }
 
@@ -356,11 +412,55 @@ function printOutcome(
 	}
 }
 
+/** The report of one item, from the ladder that ran for all of them. */
+function reportOf(
+	{ id, item, task }: Chosen,
+	at: string,
+	outcome: RunOutcome,
+	structure: CheckResult[],
+	scope: RunScope,
+	sharedWith: string[],
+): PartReport {
+	const isAlone = isOnly(task, item)
+	const red = outcome.results.filter(({ state }) => state === 'fail')
+
+	return {
+		at,
+		...(isAlone
+			? {}
+			: {
+					item: item.id,
+				}),
+		ladder: outcome.results,
+		part: item.part,
+		...(item.places
+			? {
+					places: item.places,
+				}
+			: {}),
+		raw: Object.fromEntries(
+			red.map(({ id: rung }) => [
+				rung,
+				outcome.raw[rung] ?? '',
+			]),
+		),
+		schema: PART_REPORT_SCHEMA,
+		scope: scopeRecord(scope),
+		...(sharedWith.length > 0
+			? {
+					sharedWith,
+				}
+			: {}),
+		structure: structure.filter(({ state }) => state !== 'skipped'),
+		task: id,
+	}
+}
+
 /**
  * Runs the rungs of one part, once, and writes a report for each task asked.
- * The code is the same for all of them; what differs is the findings about a
- * task, which go to that task alone. A task that cannot run its part is refused
- * by name and does not hold the others. Returns the exit code: 1 when any is red.
+ * What differs between them is the findings about a task, which go to that task
+ * alone. A task that cannot run its part is refused by name and does not hold
+ * the others. Returns the exit code: 1 when any is red.
  */
 export async function runPart(
 	context: CheckContext,
@@ -370,35 +470,34 @@ export async function runPart(
 	output: Output,
 ): Promise<number> {
 	const { errorOutput, standardOutput } = output
-	const refusals = asked.map((entry) => refusalOf(entry, name))
-	const ids = asked
-		.filter((_entry, index) => refusals[index] === undefined)
-		.map(({ id }) => id)
-	const isRefused = ids.length < asked.length
+	const chosen: Chosen[] = []
 
-	for (const refusal of refusals) {
-		if (refusal) {
-			errorOutput(`${refusal}\n`)
+	for (const entry of asked) {
+		const choice = chosenOf(entry, name)
+
+		if (typeof choice === 'string') {
+			errorOutput(`${choice}\n`)
+		} else {
+			chosen.push(choice)
 		}
 	}
 
-	if (!isPart(name) || ids.length === 0) {
+	const isRefused = chosen.length < asked.length
+	const part = chosen[0]?.item.part
+
+	if (!part) {
 		return 1
 	}
 
-	const scope = await partScope(
-		context,
-		asked.filter(({ id }) => ids.includes(id)),
-		name,
-		options.base,
-	)
+	const scope = await partScope(context, chosen, options.base)
+	const ids = chosen.map(({ id }) => id)
 
 	standardOutput(
 		`  since ${options.base.from}: ${scope.changed.length} changed file(s) of this part\n`,
 	)
 
 	if (options.dryRun) {
-		await describePart(context, ids, name, scope, options, output)
+		await describePart(context, chosen, part, scope, options, output)
 		return isRefused ? 1 : 0
 	}
 
@@ -406,16 +505,16 @@ export async function runPart(
 	const structures = new Map<string, CheckResult[]>()
 	const outcome = await runLadder({
 		packageManager: options.packageManager,
-		part: name,
+		part,
 		scope,
 		structure: async () => {
-			const all = structureOf(context, name, await options.checks())
+			const all = await options.checks()
 
-			for (const id of ids) {
+			for (const { id, item } of chosen) {
 				structures.set(
 					id,
 					structureFor(
-						all,
+						structureOf(context, item, all),
 						ids.filter((other) => other !== id),
 					),
 				)
@@ -430,7 +529,9 @@ export async function runPart(
 			return (
 				each.find((results) =>
 					results.every(({ state }) => state !== 'fail'),
-				) ?? all
+				) ??
+				each[0] ??
+				[]
 			)
 		},
 		workingDirectory: context.workingDirectory,
@@ -441,33 +542,19 @@ export async function runPart(
 		standardOutput(`  ! ${note}\n`)
 	}
 
-	for (const id of ids) {
+	for (const choice of chosen) {
+		const { id, item, task } = choice
 		const structure = structures.get(id) ?? []
 		const own = outcomeFor(outcome, structure)
-		const sharedWith = ids.filter((other) => other !== id)
-		const report: PartReport = {
+		const report = reportOf(
+			choice,
 			at,
-			ladder: own.results,
-			part: name,
-			raw: Object.fromEntries(
-				own.results
-					.filter(({ state }) => state === 'fail')
-					.map(({ id: rung }) => [
-						rung,
-						own.raw[rung] ?? '',
-					]),
-			),
-			schema: PART_REPORT_SCHEMA,
-			scope: scopeRecord(scope),
-			...(sharedWith.length > 0
-				? {
-						sharedWith,
-					}
-				: {}),
-			structure: structure.filter(({ state }) => state !== 'skipped'),
-			task: id,
-		}
-		const file = resolve(context.workingDirectory, partReportPath(id, name))
+			own,
+			structure,
+			scope,
+			ids.filter((other) => other !== id),
+		)
+		const file = resolve(context.workingDirectory, partReportPath(task, item))
 
 		await mkdir(dirname(file), {
 			recursive: true,
@@ -476,8 +563,10 @@ export async function runPart(
 
 		printOutcome(own, structure, standardOutput)
 
-		const problems = partReportProblems(report, id, {
-			part: name,
+		// Green or red is of this run alone: when the item started is `finish`'s.
+		const problems = partReportProblems(report, task, {
+			...item,
+			startedAt: undefined,
 		})
 
 		isRed ||= problems.length > 0

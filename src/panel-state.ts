@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 
 import { byTaskId, isApproved, type Task } from '@/board-model.js'
-import { heldNote, isDelivery, startableParts } from '@/parts.js'
+import { heldNote, isDelivery, startableItems } from '@/parts.js'
 import { boardTasks, type Run, readRun, runPath } from '@/run-model.js'
 
 import { BOARD_FILE, RUNS_DIRECTORY } from '@/checks/project-root.js'
@@ -109,7 +109,7 @@ export type NextDelivery = {
 	after: string[]
 	/** Its contract may start now, whatever it depends on. */
 	contract: boolean
-	/** The first part another delivery holds, `backend after T-3`. */
+	/** The first part another delivery holds, `backend after T-3 code`. */
 	held?: string
 	task: Task
 }
@@ -128,7 +128,7 @@ export function nextDeliveries(tasks: Task[], live: Run[]): NextDelivery[] {
 		)
 		.sort(byTaskId)
 		.map((task) => {
-			const startable = startableParts(tasks, task)
+			const startable = startableItems(tasks, task)
 
 			return {
 				after:
@@ -138,7 +138,7 @@ export function nextDeliveries(tasks: Task[], live: Run[]): NextDelivery[] {
 								(id) =>
 									tasks.find((other) => other.id === id)?.status !== 'done',
 							),
-				contract: startable.includes('contract'),
+				contract: startable.some(({ part }) => part === 'contract'),
 				held: startable.length > 0 ? heldNote(tasks, task) : undefined,
 				task,
 			}

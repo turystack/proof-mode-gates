@@ -27,14 +27,14 @@ import {
 } from '@/board-model.js'
 import { contractChanges } from '@/contract-freeze.js'
 import { parseId } from '@/docs-ids.js'
+import { itemName, itemsOf } from '@/items.js'
 import {
 	buildStarted,
 	buildStartOf,
 	designOwed,
 	heldBy,
 	isDelivery,
-	isPart,
-	waitsForContract,
+	neededOf,
 } from '@/parts.js'
 import { passedGatesOf, phaseProblems, specTestsOf } from '@/phases.js'
 import { runPath } from '@/run-model.js'
@@ -1092,13 +1092,7 @@ function startedTooEarly(
 
 	const stands = `which is ${dependency.status ?? 'unset'}`
 	const isList = Array.isArray(task.subtasks)
-	const begun = (isList ? (task.subtasks ?? []) : []).flatMap((subtask) =>
-		isPart(subtask?.part) && subtask.status !== 'open'
-			? [
-					subtask.part,
-				]
-			: [],
-	)
+	const begun = itemsOf(task).filter(({ status }) => status !== 'open')
 	const conversing = task.mode === 'together' && !buildStarted(task)
 
 	if (
@@ -1109,7 +1103,7 @@ function startedTooEarly(
 		return stands
 	}
 
-	const early = begun.filter((part) =>
+	const early = begun.filter(({ part }) =>
 		heldBy(tasks, task, part).includes(dependency.id ?? ''),
 	)
 
@@ -1117,11 +1111,15 @@ function startedTooEarly(
 		return undefined
 	}
 
-	const contractOnly = early.every((part) =>
-		waitsForContract(tasks, part, dependency.id ?? ''),
-	)
+	const needed = [
+		...new Set(
+			early.map(({ part }) => neededOf(tasks, part, dependency.id ?? '')),
+		),
+	]
+	const missing =
+		needed.length === 1 && needed[0] ? `whose ${needed[0]} is not done` : stands
 
-	return `${contractOnly ? 'whose contract is not done' : stands}, and its ${early.join(' and ')} started`
+	return `${missing}, and its ${early.map((item) => itemName(task, item)).join(' and ')} started`
 }
 
 /**

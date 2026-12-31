@@ -824,7 +824,9 @@ describe('a delivery, by its parts', () => {
 			),
 		).toEqual([
 			expect.stringMatching(/^T-1 ready .* contract ready to start · covers/),
-			expect.stringMatching(/^T-2 waiting .*in the way · backend after T-1$/),
+			expect.stringMatching(
+				/^T-2 waiting .*in the way · backend after T-1 code$/,
+			),
 		])
 	})
 

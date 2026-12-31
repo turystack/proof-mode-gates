@@ -1819,7 +1819,25 @@ const PAIRS: Record<string, Pair> = {
 							status: 'open',
 						},
 						{
+							id: 'T-1.2',
 							part: 'backend',
+							places: [
+								'domains/sales',
+							],
+							status: 'open',
+							title: 'Cancelar um pedido',
+						},
+						{
+							id: 'T-1.3',
+							part: 'backend',
+							places: [
+								'apps/workers',
+							],
+							status: 'open',
+							title: 'Avisar quem comprou',
+						},
+						{
+							part: 'e2e',
 							status: 'open',
 						},
 					],

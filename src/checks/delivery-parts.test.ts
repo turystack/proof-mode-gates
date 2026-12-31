@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { boardFiles } from '@/board-files.fixture.js'
 import type { Part, Task } from '@/board-model.js'
-import { ownsFile, PART_REPORT_SCHEMA, partReportPath } from '@/part-report.js'
+import { ownsFile, PART_REPORT_SCHEMA } from '@/part-report.js'
 import { PART_RULES, partsFor } from '@/parts.js'
 import type { CheckContext } from '@/types.js'
 
@@ -64,7 +64,7 @@ function delivery(overrides: Partial<Task> = {}): Task {
 		],
 		id: 'T-1',
 		impact: IMPACT,
-		mode: 'talk',
+		mode: 'together',
 		size: 'large',
 		status: 'doing',
 		subtasks: [
@@ -122,7 +122,7 @@ function report(
 	red?: string,
 ): Files {
 	return {
-		[partReportPath('T-1', part)]: JSON.stringify({
+		[`.board/reports/T-1/${part}.json`]: JSON.stringify({
 			at: at(2),
 			ladder: PART_RULES[part].rungs.map((id) => ({
 				id,
@@ -276,7 +276,7 @@ describe('gate:delivery-parts', () => {
 				],
 			}),
 			GREEN,
-			/not a list of \{ part, status \}/,
+			/not a list of \{ part, status \}, with \{ id, title, places \}/,
 		],
 		[
 			'a status with no date',
@@ -382,11 +382,232 @@ describe('gate:delivery-parts', () => {
 	})
 })
 
+/** A contract, four pieces in three places and the proof. */
+function parted(change: Record<string, Record<string, unknown>> = {}): Task {
+	const done = {
+		doneAt: at(2),
+		startedAt: at(1),
+		status: 'done',
+	}
+	const items = [
+		{
+			...done,
+			part: 'contract',
+			title: 'O contrato',
+		},
+		{
+			part: 'backend',
+			places: [
+				'domains/sales',
+			],
+			startedAt: at(3),
+			status: 'doing',
+			title: 'Cancelar um pedido',
+		},
+		{
+			part: 'frontend',
+			places: [
+				'apps/console',
+			],
+			startedAt: at(3),
+			status: 'doing',
+			title: 'O pedido no console',
+		},
+		{
+			part: 'backend',
+			places: [
+				'apps/workers',
+			],
+			status: 'open',
+			title: 'Avisar quem comprou',
+		},
+		{
+			part: 'e2e',
+			status: 'open',
+			title: 'A prova',
+		},
+	]
+
+	return delivery({
+		impact: {
+			...IMPACT,
+			screens: [
+				'pedido',
+			],
+		},
+		subtasks: [
+			items[0],
+			{
+				...done,
+				part: 'frontend-draft',
+				title: 'A tela sem contrato',
+			},
+			...items.slice(1),
+		].map((item, index) => ({
+			id: `T-1.${index + 1}`,
+			...item,
+			...change[index + 1],
+		})),
+	})
+}
+
+describe('a delivery with several pieces', () => {
+	it('passes with the pieces side by side, in any order, each in its place', async () => {
+		expect(await messages(parted())).toEqual([])
+	})
+
+	it.each([
+		[
+			'two items of a part with no id',
+			{
+				3: {
+					id: undefined,
+				},
+			},
+			/item 3 has id null, not T-1\.3/,
+		],
+		[
+			'an id out of the order of the list',
+			{
+				5: {
+					id: 'T-1.9',
+				},
+			},
+			/item 5 has id "T-1\.9", not T-1\.5/,
+		],
+		[
+			'a piece with no title',
+			{
+				3: {
+					title: ' ',
+				},
+			},
+			/item 3 \(backend\) has no title/,
+		],
+		[
+			'a piece with no places',
+			{
+				5: {
+					places: [],
+				},
+			},
+			/item 5 \(backend\) has no places/,
+		],
+		[
+			'a place that is no folder of the repository',
+			{
+				5: {
+					places: [
+						'../other',
+					],
+				},
+			},
+			/item 5 \(backend\) has no places/,
+		],
+		[
+			'places on what is no piece',
+			{
+				6: {
+					places: [
+						'apps/console/e2e',
+					],
+				},
+			},
+			/item 6 \(e2e\) has places/,
+		],
+		[
+			'two pieces at work in the same place',
+			{
+				5: {
+					places: [
+						'domains/sales/src/mail',
+					],
+					startedAt: at(3),
+					status: 'doing',
+				},
+			},
+			/T-1\.3 and T-1\.5 are doing at the same time and both write domains\/sales/,
+		],
+		[
+			'a second contract',
+			{
+				5: {
+					part: 'contract',
+					places: undefined,
+				},
+			},
+			/each once, in that order/,
+		],
+		[
+			'a piece after the proof',
+			{
+				5: {
+					part: 'e2e',
+					places: undefined,
+				},
+				6: {
+					part: 'backend',
+					places: [
+						'apps/workers',
+					],
+				},
+			},
+			/each once, in that order/,
+		],
+		[
+			'the proof before every piece is done',
+			{
+				6: {
+					startedAt: at(4),
+					status: 'doing',
+				},
+			},
+			/e2e started before T-1\.3 and frontend and T-1\.5/,
+		],
+		[
+			'a piece done with the report of another',
+			{
+				3: {
+					doneAt: at(4),
+					status: 'done',
+				},
+			},
+			/T-1\.3 is done, and \.board\/reports\/T-1\/3\.json is no report of this part/,
+		],
+	])('refuses %s', async (_name, change, expected) => {
+		expect(
+			(
+				await messages(parted(change), {
+					...GREEN,
+					'.board/reports/T-1/3.json': JSON.stringify({
+						at: at(4),
+						item: 'T-1.5',
+						ladder: [],
+						part: 'backend',
+						schema: PART_REPORT_SCHEMA,
+						task: 'T-1',
+					}),
+				})
+			).join('\n'),
+		).toMatch(expected)
+	})
+})
+
 describe('the parts a delivery has', () => {
-	const parts = (impact: Task['impact']) =>
+	const parts = (impact: Task['impact'], mode: Task['mode'] = 'together') =>
 		partsFor({
 			impact,
+			mode,
 		})
+
+	it('have no draft in only talk: the contract, the pieces, the proof', () => {
+		expect(parts(IMPACT, 'talk')).toEqual([
+			'contract',
+			'backend',
+			'frontend',
+			'e2e',
+		])
+	})
 
 	it('come from what it changes', () => {
 		expect(parts(IMPACT)).toEqual([
@@ -405,6 +626,7 @@ describe('the parts a delivery has', () => {
 		).toEqual([
 			'contract',
 			'backend',
+			'e2e',
 		])
 		expect(
 			parts({
@@ -420,6 +642,16 @@ describe('the parts a delivery has', () => {
 			parts({
 				scheduled: [
 					'expirar',
+				],
+			}),
+		).toEqual([
+			'backend',
+			'e2e',
+		])
+		expect(
+			parts({
+				data: [
+					'a cor do produto',
 				],
 			}),
 		).toEqual([
@@ -493,10 +725,18 @@ describe('what a person owes in each mode', () => {
 		const waiting = {
 			designValidatedAt: null,
 			designValidatedBy: null,
+			mode: 'talk' as const,
 		}
 
 		expect(await owed(delivery(waiting))).toEqual([])
-		expect(await owed(delivery(UNSIGNED))).toEqual([
+		expect(
+			await owed(
+				delivery({
+					...UNSIGNED,
+					mode: 'talk',
+				}),
+			),
+		).toEqual([
 			expect.stringMatching(/nobody approved the list/),
 		])
 		expect(
@@ -555,14 +795,14 @@ describe('what a person owes in each mode', () => {
 			).violations.length
 
 		expect(await open(conversing)).toBe(0)
-		expect(await open(delivery())).toBe(0)
 		expect(
 			await open(
 				delivery({
-					mode: 'together',
+					mode: 'talk',
 				}),
 			),
-		).toBeGreaterThan(0)
+		).toBe(0)
+		expect(await open(delivery())).toBeGreaterThan(0)
 	})
 })
 
@@ -580,18 +820,103 @@ describe('whose finding it is', () => {
 	}
 	const CONTRACT = 'apps/api/src/controllers/order/order.controller.contract.ts'
 
-	it('each part answers for its own side of the tree', () => {
-		expect(ownsFile(context, 'frontend', 'apps/console/src/app.tsx')).toBe(true)
-		expect(ownsFile(context, 'backend', 'apps/console/src/app.tsx')).toBe(false)
-		expect(ownsFile(context, 'backend', 'apps/workers/src/mail.tsx')).toBe(true)
-		expect(ownsFile(context, 'frontend', 'apps/workers/src/mail.tsx')).toBe(
+	it('a piece answers for its places alone, and the proof for everything', () => {
+		const piece = {
+			part: 'backend' as const,
+			places: [
+				'domains/sales',
+				'apps/workers/',
+			],
+		}
+
+		expect(ownsFile(context, piece, 'domains/sales/src/a.ts')).toBe(true)
+		expect(ownsFile(context, piece, 'apps/workers/src/mail.tsx')).toBe(true)
+		expect(ownsFile(context, piece, 'domains/sales-report/src/a.ts')).toBe(
 			false,
 		)
 		expect(
-			ownsFile(context, 'backend', 'packages/database/src/client.ts'),
+			ownsFile(
+				context,
+				{
+					part: 'e2e',
+				},
+				'domains/other/src/a.ts',
+			),
 		).toBe(true)
-		expect(ownsFile(context, 'contract', CONTRACT)).toBe(true)
-		expect(ownsFile(context, 'contract', 'domains/sales/src/a.ts')).toBe(false)
-		expect(ownsFile(context, 'backend', '.board/board.json')).toBe(false)
+	})
+
+	it('each part answers for its own side of the tree', () => {
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'frontend',
+				},
+				'apps/console/src/app.tsx',
+			),
+		).toBe(true)
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'backend',
+				},
+				'apps/console/src/app.tsx',
+			),
+		).toBe(false)
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'backend',
+				},
+				'apps/workers/src/mail.tsx',
+			),
+		).toBe(true)
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'frontend',
+				},
+				'apps/workers/src/mail.tsx',
+			),
+		).toBe(false)
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'backend',
+				},
+				'packages/database/src/client.ts',
+			),
+		).toBe(true)
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'contract',
+				},
+				CONTRACT,
+			),
+		).toBe(true)
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'contract',
+				},
+				'domains/sales/src/a.ts',
+			),
+		).toBe(false)
+		expect(
+			ownsFile(
+				context,
+				{
+					part: 'backend',
+				},
+				'.board/board.json',
+			),
+		).toBe(false)
 	})
 })

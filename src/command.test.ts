@@ -674,7 +674,6 @@ describe('run --part', () => {
 			`${pm} · run typecheck <1 package(s)>`,
 			'turystack-proof structure',
 			`${pm} · apps/api: vitest related <1 file(s)>`,
-			`${pm} · apps/api: run test:e2e <1 file(s)>`,
 		])
 		// neither the board nor the root is this part's
 		expect(report.scope.changed).toEqual([

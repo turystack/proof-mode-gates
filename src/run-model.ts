@@ -26,6 +26,8 @@ import {
 	type Phase,
 	type Task,
 } from '@/board-model.js'
+import { ITEM_ID, itemName, itemsOf } from '@/items.js'
+import { PART_RULES } from '@/parts.js'
 import type { CheckContext } from '@/types.js'
 
 import { readBoard, tasksOf } from '@/checks/harness.js'
@@ -222,6 +224,8 @@ export type AgentRun = {
 	/** Globs this agent may write — its slice of the plan (`HRN-34`). */
 	files: string[]
 	id: AgentId
+	/** Which item of the part, `T-48.2`, when the part has several. */
+	item?: string
 	/** The part of the delivery it is on, when the task has parts. */
 	part?: Part
 	phase: string
@@ -235,7 +239,8 @@ export type AgentRun = {
 
 export type Question = {
 	answer?: string
-	blocks: AgentId[]
+	/** Agents, or items of a delivery: `finisher` is every Finisher, `T-48.3` one. */
+	blocks: string[]
 	/** The docs id the answer became — `SALES-9` — once it is written down. */
 	decided_as?: string
 	id: string
@@ -255,11 +260,15 @@ export type OutOfScope = {
 	at: string
 	decision: 'accepted' | 'reverted' | null
 	file: string
+	/** Which item the agent was on, when the part has several. */
+	item?: string
 }
 
 export type RunEvent = {
 	agent: AgentId
 	at: string
+	/** Which item the agent was on, when the part has several. */
+	item?: string
 	kind: EventKind
 	message: string
 }
@@ -330,6 +339,50 @@ export function isAgentId(value: unknown): value is AgentId {
 
 export function agentName(id: string): string {
 	return AGENTS.find((agent) => agent.id === id)?.name ?? id
+}
+
+/** `Finisher`, or `Finisher (T-48.3)` when several may be at work. */
+export function agentTitle({
+	id,
+	item,
+}: Pick<AgentRun, 'id' | 'item'>): string {
+	return item ? `${agentName(id)} (${item})` : agentName(id)
+}
+
+/** An event of an agent, saying its item when the part has several. */
+export function eventOf(
+	{ id, item }: Pick<AgentRun, 'id' | 'item'>,
+	at: string,
+	kind: EventKind,
+	message: string,
+): RunEvent {
+	return {
+		agent: id,
+		at,
+		...(item
+			? {
+					item,
+				}
+			: {}),
+		kind,
+		message,
+	}
+}
+
+/** Whether an open question holds this agent, by its name or by its item. */
+export function isHeldBy(
+	{ blocks, status }: Question,
+	{ id, item }: Pick<AgentRun, 'id' | 'item'>,
+): boolean {
+	return (
+		status === 'open' &&
+		(blocks.includes(id) || (item !== undefined && blocks.includes(item)))
+	)
+}
+
+/** What a question may hold: an agent, or an item of a delivery. */
+export function isBlockable(value: unknown): value is string {
+	return isAgentId(value) || (typeof value === 'string' && ITEM_ID.test(value))
 }
 
 /**
@@ -697,19 +750,24 @@ export const OWED: Partial<Record<AgentId, Owed>> = {
 	},
 }
 
-/** What an agent owes: its own part, and every part it covers. */
+/**
+ * What an agent owes: its own part, and every part it covers. Who helps on an
+ * item owes only the rungs that prove the item: no E2E closes a piece.
+ */
 function owedBy(agent: AgentRun): Owed {
 	const parts = [
 		agent.id,
 		...(agent.covers ?? []),
 	].map((id) => OWED[id])
+	const isOwed = (rung: string) =>
+		agent.part === undefined || PART_RULES[agent.part].rungs.includes(rung)
 
 	return {
 		evidence: [
 			...new Set(parts.flatMap((part) => part?.evidence ?? [])),
 		],
 		rungs: [
-			...new Set(parts.flatMap((part) => part?.rungs ?? [])),
+			...new Set(parts.flatMap((part) => part?.rungs ?? []).filter(isOwed)),
 		],
 	}
 }
@@ -809,11 +867,11 @@ export function closeProblems(run: Run, task?: Task): CloseProblem[] {
 	const problems: CloseProblem[] = []
 
 	if (run.delivery) {
-		for (const { part, status } of task?.subtasks ?? []) {
-			if (status !== 'done') {
+		for (const item of task ? itemsOf(task) : []) {
+			if (item.status !== 'done') {
 				problems.push({
 					kind: 'part',
-					message: `the ${part} part is ${status ?? 'unset'}, not done`,
+					message: `the ${itemName(task ?? {}, item)} part is ${item.status ?? 'unset'}, not done`,
 				})
 			}
 		}
@@ -842,7 +900,7 @@ export function closeProblems(run: Run, task?: Task): CloseProblem[] {
 		) {
 			problems.push({
 				kind: 'agents',
-				message: `${agentName(agent.id)} is ${agent.status}, not passed or n/a`,
+				message: `${agentTitle(agent)} is ${agent.status}, not passed or n/a`,
 			})
 		}
 	}
@@ -880,7 +938,10 @@ export function closeProblems(run: Run, task?: Task): CloseProblem[] {
 		if (entry.decision === null) {
 			problems.push({
 				kind: 'scope',
-				message: `${entry.file}, written by ${agentName(entry.agent)} outside every slice, is undecided — accept or revert it`,
+				message: `${entry.file}, written by ${agentTitle({
+					id: entry.agent,
+					item: entry.item,
+				})} outside every slice, is undecided — accept or revert it`,
 			})
 		}
 	}
@@ -943,7 +1004,7 @@ const BOARD_PATTERN = escapeRegExp(BOARD_DIRECTORY)
 const RUNNER_FILE = new RegExp(
 	[
 		`^${BOARD_PATTERN}/runs/[^/]+/(?:run\\.json|run\\.json\\.[^/]+\\.tmp|\\.lock|\\.lock\\.[^/]+)$`,
-		`^${BOARD_PATTERN}/reports/[^/]+/(?:gate-report\\.(?:html|json)|review\\.json|(?:${PARTS.join('|')})\\.json)$`,
+		`^${BOARD_PATTERN}/reports/[^/]+/(?:gate-report\\.(?:html|json)|review\\.json|(?:${PARTS.join('|')}|\\d+)\\.json)$`,
 		`^${BOARD_PATTERN}/(?:board|ledger)\\.json$`,
 		`^${BOARD_PATTERN}/tasks/T-\\d+\\.json$`,
 		`^${BOARD_PATTERN}/evidence/T-\\d+/[^/]+\\.(?:gif|jpg|mp4|png|webm|webp)$`,
@@ -1253,7 +1314,7 @@ function isQuestionShape(question: unknown): boolean {
 		return false
 	}
 
-	return isListOf(question.blocks, isAgentId)
+	return isListOf(question.blocks, isBlockable)
 }
 
 function isGapShape(gap: unknown): boolean {
@@ -1458,6 +1519,8 @@ export function shapeProblems(value: unknown): string[] {
 	}
 
 	const seen = new Set<string>()
+	/** An agent has one record per item: twice on the same one is a merge gone wrong. */
+	const records = new Set<string>()
 
 	for (const [index, agent] of agents.entries()) {
 		const agentObject = isObject(agent)
@@ -1477,7 +1540,14 @@ export function shapeProblems(value: unknown): string[] {
 		}
 
 		need(isAgentId(agent.id), `${where} has no id of an agent`)
-		need(!seen.has(String(agent.id)), `${where} appears twice`)
+
+		const place = `${agent.id} ${agent.part ?? ''} ${agent.item ?? ''}`
+
+		need(
+			!records.has(place),
+			`${where} appears twice${agent.part ? ' on one item' : ''}`,
+		)
+		records.add(place)
 		seen.add(String(agent.id))
 		need(
 			oneOf(agent.status, AGENT_STATUSES),
@@ -1491,6 +1561,11 @@ export function shapeProblems(value: unknown): string[] {
 		need(
 			agent.part === undefined || oneOf(agent.part, PARTS),
 			`${where} is on ${JSON.stringify(agent.part)}, not a part of a delivery`,
+		)
+		need(
+			agent.item === undefined ||
+				(typeof agent.item === 'string' && ITEM_ID.test(agent.item)),
+			`${where} is on ${JSON.stringify(agent.item)}, not an item of a delivery`,
 		)
 		need(
 			agent.covers === undefined || isListOf(agent.covers, isAgentId),

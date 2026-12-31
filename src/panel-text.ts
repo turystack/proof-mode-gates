@@ -80,6 +80,16 @@ export function shorten(text: string, width: number): string {
 	return `${short.trimEnd()}…`
 }
 
+/** As wide as a line of a delivery gets, so a chat or a narrow window keeps it whole. */
+export const LINE_WIDTH = 100
+
+/** Cuts a text to what its line still has, and keeps what comes after it whole. */
+export function fitted(text: string, tail: string, width: number): string {
+	const kept = shorten(text, Math.max(1, width - visibleWidth(tail)))
+
+	return shorten(`${kept}${tail}`, width)
+}
+
 /** `██████░░░░`: something done shows, and only everything done is full. */
 export function progressBar(
 	done: number,

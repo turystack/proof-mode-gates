@@ -525,7 +525,7 @@ describe('the whole board on the panel', () => {
 
 		expect(text).toContain(`📋 Next
    ⚪ T-2  delivery T-2  contract ready to start
-   ⚪ T-4  delivery T-4  contract ready to start · backend after T-3
+   ⚪ T-4  delivery T-4  contract ready to start · backend after T-3 code
    ⚪ T-1  delivery T-1  ready to start
    ⚪ T-3  delivery T-3  after T-2
 `)
@@ -551,7 +551,7 @@ describe('the whole board on the panel', () => {
 		expect(overview([], [])).toMatch(/^No work is recorded/)
 	})
 
-	it('paints the bar green and the rails dim, in a terminal', () => {
+	it('paints the bar green and the count of a place dim, in a terminal', () => {
 		const run = newRun('T-1', 'b', START)
 
 		run.delivery = true
@@ -579,6 +579,6 @@ describe('the whole board on the panel', () => {
 		)
 
 		expect(text).toContain('\u001B[32m█████\u001B[0m\u001B[2m░░░░░\u001B[0m')
-		expect(text).toContain('\u001B[2m└─\u001B[0m')
+		expect(text).toContain('\u001B[1mAPI\u001B[0m  \u001B[2m0/1\u001B[0m')
 	})
 })

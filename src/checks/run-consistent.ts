@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { contractChanges } from '@/contract-freeze.js'
 import { PART_RULES } from '@/parts.js'
 import {
-	agentName,
+	agentTitle,
 	closeProblems,
 	contractFrozenFor,
 	isBoardless,
@@ -153,7 +153,7 @@ export const runConsistent: Check = {
 			}
 
 			for (const agent of run.agents) {
-				const name = agentName(agent.id)
+				const name = agentTitle(agent)
 
 				// Who leads a part passed on its report, which `delivery-parts` reads.
 				const provedByReport =

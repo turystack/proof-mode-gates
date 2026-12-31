@@ -10,12 +10,10 @@ import type { Part, Task } from '@/board-model.js'
 import { writePackageManager } from '@/package-manager.fixture.js'
 import {
 	PART_REPORT_SCHEMA,
-	partReportPath,
 	partReportProblems,
-	readPartReport,
 	runPart,
 } from '@/part-report.js'
-import { PART_RULES, startPart } from '@/parts.js'
+import { PART_RULES, startItem } from '@/parts.js'
 import { runCommand } from '@/run-commands.js'
 import { withRunLock } from '@/run-model.js'
 import type { CheckContext } from '@/types.js'
@@ -63,6 +61,25 @@ const start = (agent: string, part?: Part, ...rest: string[]) =>
 		...rest,
 	)
 
+const reportPath = (id: string, name: string) =>
+	`.board/reports/${id}/${name}.json`
+
+const writtenReport = async (id: string, name: string): Promise<unknown> =>
+	readFile(join(root, reportPath(id, name)), 'utf8').then(
+		JSON.parse,
+		() => undefined,
+	)
+
+/** A task whose contract is the only item of its part. */
+const ALONE: Task = {
+	id: 'T-1',
+	subtasks: [
+		{
+			part: 'contract',
+		},
+	],
+}
+
 async function write(file: string, contents: string) {
 	await mkdir(join(root, file, '..'), {
 		recursive: true,
@@ -84,7 +101,7 @@ const later = (minutes: number) => {
 async function green(part: Part) {
 	later(5)
 	await write(
-		partReportPath('T-1', part),
+		reportPath('T-1', part),
 		JSON.stringify({
 			at: clock.toISOString(),
 			ladder: PART_RULES[part].rungs.map((id) => ({
@@ -232,6 +249,11 @@ afterEach(async () => {
 
 describe('a delivery, from the first part to the review', () => {
 	it('opens each part on the ones before, moves the board and closes reviewed', async () => {
+		await board({
+			designValidatedAt: '2026-10-20',
+			designValidatedBy: 'Ana',
+			mode: 'together',
+		})
 		expect(await start('framer', 'backend')).toBe(1)
 		expect(errorOutput).toMatch(/starts after contract/)
 
@@ -256,12 +278,14 @@ describe('a delivery, from the first part to the review', () => {
   Deliveries  ░░░░░░░░░░░░░░░░░░░░  0 of 1
   🔵 2 working   🟡 0 wait for you   🔴 0 failed   ✅ 0 done
 
-🔵 T-1  Cancelar um pedido pago                   ██░░░░░░░░  1/5 · talk · Pedidos
-   ├─ ✅ 1 contract                   🔨 Framer        done · took 5m
-   ├─ 🔵 2 frontend without contract  🎨 Finisher      the work of frontend-draft · for 17m
-   ├─ 🔵 3 backend                    🔨 Framer        the work of backend · for 11m
-   ├─ ⚪ 4 frontend                   🎨 Finisher      after 2
-   └─ ⚪ 5 screen E2E                 🧪 Commissioner  after 3 and 4
+🔵 T-1  Cancelar um pedido pago                   ██░░░░░░░░  1/5 · together · Pedidos
+   ✅ contract                   🔨 Framer        done · took 5m
+   🔵 frontend without contract  🎨 Finisher      the work of frontend-draft · for 17m
+   API  0/1
+      🔵 backend                 🔨 Framer        the work of backend · for 11m
+   Screens  0/1
+      ⚪ frontend                🎨 Finisher      after frontend-draft
+   🔒 E2E and proofs             🧪 Commissioner  2 pieces left
 `)
 
 		await green('frontend-draft')
@@ -283,7 +307,7 @@ describe('a delivery, from the first part to the review', () => {
 			'.board/board.json',
 			TASK_FILE,
 			...((await task()).subtasks ?? []).map(({ part }) =>
-				partReportPath('T-1', part as Part),
+				reportPath('T-1', part as Part),
 			),
 		]
 		const context: CheckContext = {
@@ -324,7 +348,7 @@ describe('a delivery, from the first part to the review', () => {
 		expect(errorOutput).toMatch(/older than the last time the part started/)
 
 		await cli('status', '--task', 'T-1')
-		expect(standardOutput).toMatch(/4 frontend .* after 1\n/)
+		expect(standardOutput).toMatch(/⚪ frontend .* after contract\n/)
 	})
 
 	it('a helper joins a part its lead started, and holds it while it works', async () => {
@@ -334,7 +358,7 @@ describe('a delivery, from the first part to the review', () => {
 		expect(await start('framer', 'backend', '--files', 'domains/**')).toBe(0)
 		expect(await start('mason', 'backend', '--files', 'packages/**')).toBe(0)
 		await cli('status')
-		expect(standardOutput).toMatch(/3 backend +🔨 Framer, 🧱 Mason/)
+		expect(standardOutput).toMatch(/🔵 backend +🔨 Framer, 🧱 Mason/)
 		await green('backend')
 		expect(await event('framer', 'finish')).toBe(1)
 		expect(errorOutput).toMatch(/Mason is still on this part/)
@@ -366,7 +390,7 @@ describe('a delivery, from the first part to the review', () => {
 		expect(errorOutput).toMatch(/the approval of the list comes first/)
 		await cli('status')
 		expect(standardOutput).toMatch(
-			/3 backend .*waits for you: the approval of the list, the validation of the screen and the contract/,
+			/🟡 backend .*waits for you: the approval of the list/,
 		)
 		expect(standardOutput).toMatch(/🟡 2 wait for you/)
 		expect(standardOutput).toMatch(
@@ -545,13 +569,15 @@ describe('a delivery in the hands of who is in a hurry', () => {
 		await through('finisher', 'frontend-draft')
 
 		await cli('status', '--task', 'T-1')
-		expect(standardOutput).toMatch(/3 backend .* after T-7\n/)
-		expect(standardOutput).toMatch(/4 frontend .* after T-7 contract\n/)
-		expect(standardOutput).toMatch(/5 screen E2E .* after 3 and 4\n/)
+		expect(standardOutput).toMatch(/⚪ backend .* after T-7 code\n/)
+		expect(standardOutput).toMatch(/⚪ frontend .* after T-7 contract\n/)
+		expect(standardOutput).toMatch(/🔒 E2E and proofs .* 2 pieces left\n/)
 		expect(standardOutput).not.toContain('ready to start')
 
 		expect(await start('framer', 'backend')).toBe(1)
-		expect(errorOutput).toMatch(/T-1 depends on T-7, not done yet/)
+		expect(errorOutput).toMatch(
+			/T-1 depends on T-7, whose code is not done yet/,
+		)
 		expect(await start('finisher', 'frontend')).toBe(1)
 		expect(errorOutput).toMatch(
 			/T-1 depends on T-7, whose contract is not done yet/,
@@ -560,7 +586,7 @@ describe('a delivery in the hands of who is in a hurry', () => {
 		await depending(other('doing', 'done'))
 		expect(await start('framer', 'backend')).toBe(1)
 		await cli('status', '--task', 'T-1')
-		expect(standardOutput).toMatch(/4 frontend .* ready to start\n/)
+		expect(standardOutput).toMatch(/⚪ frontend .* ready to start\n/)
 		await through('finisher', 'frontend')
 		expect(await start('commissioner', 'e2e')).toBe(1)
 
@@ -571,6 +597,21 @@ describe('a delivery in the hands of who is in a hurry', () => {
 			),
 		})
 		expect(await start('finisher', 'frontend')).toBe(1)
+		expect(errorOutput).toMatch(
+			/T-1 depends on T-7, whose code is not done yet/,
+		)
+
+		// Only its proof is left: its code holds nobody, and the proof still waits.
+		await depending({
+			...other('doing'),
+			subtasks: DELIVERY.subtasks.map(({ part }) => ({
+				part,
+				status: part === 'e2e' ? 'open' : 'done',
+			})),
+		})
+		await cli('status', '--task', 'T-1')
+		expect(standardOutput).toMatch(/⚪ backend .* ready to start\n/)
+		expect(await start('commissioner', 'e2e')).toBe(1)
 		expect(errorOutput).toMatch(/T-1 depends on T-7, not done yet/)
 
 		await depending(other('superseded', 'done'))
@@ -578,7 +619,7 @@ describe('a delivery in the hands of who is in a hurry', () => {
 
 		await depending(other('done', 'done'))
 		await cli('status', '--task', 'T-1')
-		expect(standardOutput).toMatch(/3 backend .* ready to start\n/)
+		expect(standardOutput).toMatch(/⚪ backend .* ready to start\n/)
 		expect(await start('framer', 'backend')).toBe(0)
 	})
 
@@ -653,7 +694,7 @@ describe('a delivery in the hands of who is in a hurry', () => {
 
 				const written = await task()
 
-				startPart(written, 'contract', clock.toISOString())
+				startItem(written, 'contract', clock.toISOString())
 				await write(TASK_FILE, JSON.stringify(written))
 			},
 			() => {},
@@ -816,7 +857,7 @@ describe('run --part', () => {
 				'apps/console/src/app.tsx',
 			]),
 		).toBe(0)
-		expect(await readPartReport(root, 'T-1', 'contract')).toMatchObject({
+		expect(await writtenReport('T-1', 'contract')).toMatchObject({
 			ladder: [
 				{
 					id: 'typecheck',
@@ -851,7 +892,7 @@ describe('run --part', () => {
 					schema: PART_REPORT_SCHEMA,
 					task: 'T-1',
 				},
-				'T-1',
+				ALONE,
 				{
 					part: 'contract',
 				},
@@ -866,16 +907,16 @@ describe('run --part', () => {
 			typecheck: 'exit 0',
 		})
 		await run('contract')
-		expect(await readPartReport(root, 'T-1', 'contract')).toMatchObject({
+		expect(await writtenReport('T-1', 'contract')).toMatchObject({
 			at: clock.toISOString(),
 		})
 		expect(
 			partReportProblems(
 				{
-					...((await readPartReport(root, 'T-1', 'contract')) as object),
+					...((await writtenReport('T-1', 'contract')) as object),
 					at: 'yesterday',
 				},
-				'T-1',
+				ALONE,
 				{
 					part: 'contract',
 					startedAt: '2026-10-20T10:00:00.000Z',
@@ -977,7 +1018,7 @@ describe('run --part', () => {
 		}
 		const states = async (id: string, part: Part = 'contract') =>
 			(
-				(await readPartReport(root, id, part)) as {
+				(await writtenReport(id, part)) as {
 					ladder: {
 						state: string
 					}[]
@@ -1008,7 +1049,7 @@ describe('run --part', () => {
 			).toBe(0)
 			expect(await readFile(join(root, 'ran.txt'), 'utf8')).toBe('x')
 			expect(checked).toBe(1)
-			expect(await readPartReport(root, 'T-2', 'contract')).toMatchObject({
+			expect(await writtenReport('T-2', 'contract')).toMatchObject({
 				sharedWith: [
 					'T-1',
 					'T-3',
@@ -1084,13 +1125,13 @@ describe('run --part', () => {
 			).toBe(1)
 			expect(errorOutput).toContain('T-9 is not a task of the board')
 
-			const report = await readPartReport(root, 'T-1', 'contract')
+			const report = await writtenReport('T-1', 'contract')
 
 			expect(report).toMatchObject({
 				task: 'T-1',
 			})
 			expect(report).not.toHaveProperty('sharedWith')
-			expect(await readPartReport(root, 'T-9', 'contract')).toBeUndefined()
+			expect(await writtenReport('T-9', 'contract')).toBeUndefined()
 		})
 
 		it('runs the rungs below the structure for the green one, and not for the red', async () => {
@@ -1188,10 +1229,10 @@ describe('run --part', () => {
 			expect(checked).toBe(0)
 			expect(standardOutput).toContain('run typecheck <1 package(s)>')
 			expect(standardOutput).toContain('gate:contract-frozen')
-			expect(standardOutput).toContain(partReportPath('T-2', 'contract'))
+			expect(standardOutput).toContain(reportPath('T-2', 'contract'))
 			expect(standardOutput).toContain('nothing ran')
 			await expect(readFile(join(root, 'ran.txt'))).rejects.toThrow('ENOENT')
-			expect(await readPartReport(root, 'T-1', 'contract')).toBeUndefined()
+			expect(await writtenReport('T-1', 'contract')).toBeUndefined()
 		})
 	})
 })

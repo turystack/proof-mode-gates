@@ -5,21 +5,35 @@ import { constants } from 'node:os'
 import { dirname, isAbsolute, posix, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
-import { type Impact, impactOf, type Part, type Task } from '@/board-model.js'
+import {
+	helpersOn,
+	itemOfAgent,
+	recordOn,
+	recordsInHand,
+	recordsOf,
+	recordsToReturnTo,
+	recordToStart,
+} from '@/agent-items.js'
+import { type Impact, impactOf, type Task } from '@/board-model.js'
 import { type ContractChanges, contractChanges } from '@/contract-freeze.js'
+import {
+	type Item,
+	itemName,
+	itemNamed,
+	itemsOf,
+	unknownItem,
+} from '@/items.js'
 import { deliveriesOf, loadPanelState } from '@/panel-state.js'
 import { partReportProblems, readPartReport } from '@/part-report.js'
 import {
-	finishPart,
+	finishItem,
 	heldBy,
 	isDelivery,
-	isPart,
+	itemStartProblems,
+	neededOf,
 	PART_RULES,
-	partStartProblems,
 	partsAfter,
-	startPart,
-	subtaskOf,
-	waitsForContract,
+	startItem,
 } from '@/parts.js'
 import {
 	AGENT_IDS,
@@ -28,6 +42,7 @@ import {
 	type AgentRun,
 	agentName,
 	agentOf,
+	agentTitle,
 	boardTasks,
 	COVERABLE,
 	calledSince,
@@ -37,14 +52,18 @@ import {
 	EVIDENCE_KINDS,
 	type EventKind,
 	type EvidenceKind,
+	eventOf,
 	isAgentId,
+	isBlockable,
 	isContractPath,
+	isHeldBy,
 	MAX_CYCLES,
 	newRun,
 	outsideSlices,
 	ownerOf,
 	passProblems,
 	QUESTION_ID,
+	type Question,
 	RUN_ID,
 	type Run,
 	readRun,
@@ -491,15 +510,15 @@ async function loadRun(workingDirectory: string, task: string): Promise<Run> {
  * The parts an agent takes with its own. Only the Framer does, on a small
  * change, and only parts nobody started: a part at work has its own agent.
  */
-function coveredBy(run: Run, agent: AgentId, asked: string[]): AgentId[] {
-	const kept = agentOf(run, agent).covers ?? []
+function coveredBy(run: Run, agent: AgentRun, asked: string[]): AgentId[] {
+	const kept = agent.covers ?? []
 
 	if (asked.length === 0) {
 		return kept
 	}
 
-	if (agent !== 'framer') {
-		refuse(`--covers is the Framer's; ${agentName(agent)} does its own part`)
+	if (agent.id !== 'framer') {
+		refuse(`--covers is the Framer's; ${agentName(agent.id)} does its own part`)
 	}
 
 	const covers = asked.map((id) => {
@@ -534,14 +553,8 @@ function coveredBy(run: Run, agent: AgentId, asked: string[]): AgentId[] {
 	]
 }
 
-function blockingQuestion(run: Run, agent: AgentId): string | undefined {
-	return run.questions.find((question) => {
-		if (question.status !== 'open') {
-			return false
-		}
-
-		return question.blocks.includes(agent)
-	})?.id
+function blockingQuestion(run: Run, agent: AgentRun): string | undefined {
+	return run.questions.find((question) => isHeldBy(question, agent))?.id
 }
 
 /** A person, by name — never one of the agents, however it is spelled. */
@@ -754,13 +767,19 @@ async function runStart(options: string[], io: RunIO, now: Date) {
 const NEW_TASK = 'a change to delivered work is a new task'
 
 type DeliveryMove = {
-	part?: Part
+	item?: Item
 	problems: string[]
 	task: Task
 }
 
-/** Why who leads a part may not start it, the other tasks included. */
-function leadStartProblems(tasks: Task[], task: Task, part: Part): string[] {
+const STILL_NEEDED = {
+	code: 'whose code is not done yet',
+	contract: 'whose contract is not done yet',
+	task: 'not done yet',
+}
+
+/** Why who leads an item may not start it, the other tasks included. */
+function leadStartProblems(tasks: Task[], task: Task, item: Item): string[] {
 	const final = task.status === 'done' || task.status === 'superseded'
 
 	if (final) {
@@ -769,25 +788,24 @@ function leadStartProblems(tasks: Task[], task: Task, part: Part): string[] {
 		]
 	}
 
-	const reopened = subtaskOf(task, part)?.status === 'done'
+	const reopened = item.status === 'done'
 
-	if (part === 'contract' && reopened && contractFrozenFor(task)) {
+	if (item.part === 'contract' && reopened && contractFrozenFor(task)) {
 		return [
 			'the contract froze when a person validated it — their yes to the change goes first in contractChangeApprovedBy and contractChangeApprovedAt (HRN-39)',
 		]
 	}
 
-	const held = heldBy(tasks, task, part)
+	const held = heldBy(tasks, task, item.part)
 
 	return [
-		...partStartProblems(task, part),
+		...itemStartProblems(task, item),
 		...(held.length > 0
 			? [
 					`${task.id} depends on ${held
-						.map((id) =>
-							waitsForContract(tasks, part, id)
-								? `${id}, whose contract is not done yet`
-								: `${id}, not done yet`,
+						.map(
+							(id) =>
+								`${id}, ${STILL_NEEDED[neededOf(tasks, item.part, id) ?? 'task']}`,
 						)
 						.join('; ')}`,
 				]
@@ -795,10 +813,102 @@ function leadStartProblems(tasks: Task[], task: Task, part: Part): string[] {
 	]
 }
 
+/** The item `--part` names on a start; an instruction is for one. */
+function partToStart(options: string[]): string | undefined {
+	const named = many(options, '--part')
+
+	if (named.length > 1) {
+		refuse(
+			`--part names ${named.join(' and ')} — an instruction is for one part: who does the contract ends there, and the next part is another start (HRN-59)`,
+		)
+	}
+
+	return named[0]
+}
+
+/** `--part names one: T-48.2, T-48.3`, when an agent has several items in hand. */
+function onlyOne(records: AgentRun[], option: string): AgentRun {
+	if (records.length > 1) {
+		refuse(
+			`${agentName(records[0].id)} is on ${records.length} items — ${option} names one: ${records.map(({ item, part }) => item ?? part).join(', ')}`,
+		)
+	}
+
+	return records[0]
+}
+
+/**
+ * The record of the agent a move is about: on a start, the one for the item; on
+ * any other, the item `--part` names or the only one it has in hand.
+ */
+function agentFor(
+	run: Run,
+	task: Task | undefined,
+	agentId: AgentId,
+	kind: string,
+	options: string[],
+): AgentRun {
+	const name = kind === 'start' ? partToStart(options) : one(options, '--part')
+	const item = task && name ? itemNamed(task, name) : undefined
+
+	if (kind === 'start') {
+		return task && item
+			? recordToStart(run, agentId, task, item)
+			: agentOf(run, agentId)
+	}
+
+	if (!task || !name) {
+		return onlyOne(recordsInHand(run, agentId), '--part')
+	}
+
+	return item
+		? (recordOn(run, agentId, task, item) ??
+				refuse(`${agentName(agentId)} is not on ${name}`))
+		: refuse(unknownItem(task, name))
+}
+
+/** Who a failure goes back to: an agent of the harness, or the lead of an item. */
+function returnedTo(
+	run: Run,
+	task: Task | undefined,
+	target: string,
+): AgentRun {
+	const item = task ? itemNamed(task, target) : undefined
+
+	if (task && item) {
+		const { lead } = PART_RULES[item.part]
+
+		return (
+			recordOn(run, lead, task, item) ??
+			refuse(`--route-to ${target}: ${agentName(lead)} has not worked on it`)
+		)
+	}
+
+	const known = isAgentId(target)
+
+	if (!known) {
+		return refuse(`--route-to ${target} is not an agent of the harness`)
+	}
+
+	// A failure goes to the owner of its root cause, and the Foreman owns no
+	// code (HRN-29).
+	if (target === 'foreman') {
+		return refuse(
+			`--route-to ${target}: a failure goes back to the agent that owns its root cause, and ${agentName(target)} owns no code`,
+		)
+	}
+
+	const owner = ownerOf(run, target)
+
+	return owner.id === target
+		? onlyOne(recordsToReturnTo(run, target), '--route-to')
+		: owner
+}
+
 async function deliveryMove(
 	run: Run,
 	tasks: Task[],
-	agentId: AgentId,
+	agent: AgentRun,
 	kind: string,
 	options: string[],
 	io: RunIO,
@@ -808,14 +918,6 @@ async function deliveryMove(
 
 	if (!parted && options.includes('--part')) {
 		refuse(`${run.task} is not a delivery: it has no parts`)
-	}
-
-	const named = many(options, '--part')
-
-	if (kind === 'start' && named.length > 1) {
-		refuse(
-			`--part names ${named.join(' and ')} — an instruction is for one part: who does the contract ends there, and the next part is another start (HRN-59)`,
-		)
 	}
 
 	const builds = kind === 'start' || kind === 'finish' || kind === 'close'
@@ -832,11 +934,11 @@ async function deliveryMove(
 		return undefined
 	}
 
+	const name = agentName(agent.id)
 	const asked =
-		kind === 'start' ? one(options, '--part') : agentOf(run, agentId).part
-	const name = agentName(agentId)
+		kind === 'start' ? one(options, '--part') : (agent.item ?? agent.part)
 	const nothingToMove =
-		agentId === 'foreman' || (kind === 'finish' && asked === undefined)
+		agent.id === 'foreman' || (kind === 'finish' && asked === undefined)
 
 	if (nothingToMove) {
 		return {
@@ -846,20 +948,18 @@ async function deliveryMove(
 	}
 
 	// They work on the whole delivery, before it and after it.
-	if (agentId === 'architect' || agentId === 'certifier') {
+	if (agent.id === 'architect' || agent.id === 'certifier') {
 		if (asked) {
 			refuse(`${name} works on the whole delivery; --part is not for it`)
 		}
 
-		const unfinished = (task.subtasks ?? []).filter(
-			({ status }) => status !== 'done',
-		)
+		const unfinished = itemsOf(task).filter(({ status }) => status !== 'done')
 
 		return {
 			problems:
-				agentId === 'certifier' && kind === 'start' && unfinished.length > 0
+				agent.id === 'certifier' && kind === 'start' && unfinished.length > 0
 					? [
-							`it reviews the whole delivery, once, and ${unfinished.map(({ part }) => part).join(', ')} ${unfinished.length === 1 ? 'is' : 'are'} not done`,
+							`it reviews the whole delivery, once, and ${unfinished.map((item) => itemName(task, item)).join(', ')} ${unfinished.length === 1 ? 'is' : 'are'} not done`,
 						]
 					: [],
 			task,
@@ -873,71 +973,67 @@ async function deliveryMove(
 		}
 	}
 
-	const part = isPart(asked) ? asked : undefined
-	const subtask = part ? subtaskOf(task, part) : undefined
+	const item =
+		kind === 'start' ? itemNamed(task, asked ?? '') : itemOfAgent(task, agent)
 
-	if (!part || !subtask) {
-		return refuse(
-			`${task.id} is a delivery: --part is one of ${(task.subtasks ?? []).map((entry) => entry.part).join(', ')}`,
-		)
+	if (!item) {
+		return refuse(unknownItem(task, asked))
 	}
 
-	const { lead } = PART_RULES[part]
-	const leads = lead === agentId
+	const { lead } = PART_RULES[item.part]
+	const leads = lead === agent.id
 
 	if (kind === 'start') {
 		return {
-			part,
+			item,
 			problems: leads
-				? leadStartProblems(tasks, task, part)
-				: subtask.status === 'doing'
+				? leadStartProblems(tasks, task, item)
+				: item.status === 'doing'
 					? []
 					: [
-							`the ${part} part is ${subtask.status} — ${agentName(lead)} leads it and starts it first`,
+							`the ${asked} part is ${item.status} — ${agentName(lead)} leads it and starts it first`,
 						],
 			task,
 		}
 	}
 
-	const helping = run.agents.filter(
-		(agent) =>
-			agent.part === part && agent.id !== agentId && agent.status === 'running',
-	)
-
 	return {
-		part,
+		item,
 		problems: leads
 			? [
-					...helping.map(({ id }) => `${agentName(id)} is still on this part`),
+					...helpersOn(run, lead, task, item).map(
+						({ id }) => `${agentName(id)} is still on this part`,
+					),
 					...partReportProblems(
-						await readPartReport(io.workingDirectory, task.id ?? '', part),
-						task.id ?? '',
-						subtask,
+						await readPartReport(io.workingDirectory, task, item),
+						task,
+						item,
 					),
 				]
-			: passProblems(agentOf(run, agentId)),
+			: passProblems(agent),
 		task,
 	}
 }
 
-/** Moves a part on the board's own file, as it is written there. */
-async function movePart(
+/** Moves an item on the board's own file, as it is written there. */
+async function moveItem(
 	workingDirectory: string,
-	{ part, task }: DeliveryMove,
+	{ item, task }: DeliveryMove,
 	kind: string,
 	at: string,
 ): Promise<void> {
-	if (!part) {
+	if (!item) {
 		return
 	}
 
 	const file = resolve(workingDirectory, TASKS_DIRECTORY, `${task.id}.json`)
 	const written = JSON.parse(await readFile(file, 'utf8')) as Task
+	const name = itemName(task, item)
 
 	if (kind === 'start') {
-		startPart(written, part, at)
+		startItem(written, name, at)
 	} else {
-		finishPart(written, part, at)
+		finishItem(written, name, at)
 	}
 
 	await writeWhole(file, written)
@@ -1000,12 +1096,7 @@ function recall(run: Run, task: Task | undefined, io: RunIO, at: string): void {
 	for (const agent of calledSince(run, impactOf(task))) {
 		const name = agentName(agent.id)
 		const log = (kind: EventKind, message: string) =>
-			run.events.push({
-				agent: agent.id,
-				at,
-				kind,
-				message,
-			})
+			run.events.push(eventOf(agent, at, kind, message))
 
 		agent.status = 'pending'
 		agent.reason = "the task's impact now has work for it"
@@ -1015,21 +1106,19 @@ function recall(run: Run, task: Task | undefined, io: RunIO, at: string): void {
 	}
 }
 
-/** A part that was done starts again: whoever built on it goes back to waiting. */
+/** An item that was done starts again: whoever built on it goes back to waiting. */
 function reopen(
 	run: Run,
 	task: Task,
-	part: Part,
+	item: Item,
 	leadBack: AgentId,
 	log: (kind: EventKind, message: string) => void,
 ): void {
-	const wasDone = subtaskOf(task, part)?.status === 'done'
-
-	if (!wasDone || PART_RULES[part].lead !== leadBack) {
+	if (item.status !== 'done' || PART_RULES[item.part].lead !== leadBack) {
 		return
 	}
 
-	const after = partsAfter(part)
+	const after = partsAfter(item.part)
 
 	for (const agent of run.agents) {
 		const builtOnIt =
@@ -1037,11 +1126,11 @@ function reopen(
 			(agent.part !== undefined && after.includes(agent.part))
 		const settled = agent.status === 'passed' || agent.status === 'running'
 
-		if (builtOnIt && settled && agent.id !== leadBack) {
+		if (builtOnIt && settled) {
 			agent.status = 'pending'
-			agent.reason = `the ${part} part was reopened`
+			agent.reason = `the ${itemName(task, item)} part was reopened`
 			delete agent.ended_at
-			log('route', `${agentName(agent.id)} back to pending — ${agent.reason}`)
+			log('route', `${agentTitle(agent)} back to pending — ${agent.reason}`)
 		}
 	}
 }
@@ -1169,11 +1258,13 @@ async function runEvent(
 				)
 			}
 
-			const move = await deliveryMove(run, tasks, agentId, kind, options, io)
+			const onBoard = tasks.find(({ id }) => id === task)
+			const agent = agentFor(run, onBoard, agentId, kind, options)
+			const move = await deliveryMove(run, tasks, agent, kind, options, io)
 			const at = stamp(run, clock())
 			const code = apply(
 				run,
-				agentId,
+				agent,
 				kind,
 				options,
 				io,
@@ -1186,7 +1277,14 @@ async function runEvent(
 
 			// Several agents, one reason: refused for one is refused for all.
 			for (const other of agentIds.slice(1)) {
-				apply(run, other, kind, options, io, stamp(run, clock()))
+				apply(
+					run,
+					agentFor(run, onBoard, other, kind, options),
+					kind,
+					options,
+					io,
+					stamp(run, clock()),
+				)
 			}
 
 			settle(run)
@@ -1194,11 +1292,11 @@ async function runEvent(
 
 			const moves =
 				kind === 'start' || kind === 'finish'
-					? move?.part && PART_RULES[move.part].lead === agentId
+					? move?.item && PART_RULES[move.item.part].lead === agentId
 					: false
 
 			if (move && moves && code === 0) {
-				await movePart(io.workingDirectory, move, kind, at)
+				await moveItem(io.workingDirectory, move, kind, at)
 			}
 
 			return code
@@ -1216,7 +1314,6 @@ async function runRung(
 	clock: () => Date,
 ): Promise<number> {
 	const rungName = required(options, '--rung')
-	const name = agentName(agentId)
 
 	if (command.length === 0) {
 		refuse('a rung runs a command: `--rung <name> -- <command...>`')
@@ -1226,8 +1323,16 @@ async function runRung(
 
 	guard(before, 'rung')
 
-	const attempt = agentOf(before, agentId).started_at
-	const statusBefore = agentOf(before, agentId).status
+	const chosen = agentFor(
+		before,
+		await taskOf(io.workingDirectory, task),
+		agentId,
+		'rung',
+		options,
+	)
+	const name = agentTitle(chosen)
+	const attempt = chosen.started_at
+	const statusBefore = chosen.status
 
 	if (statusBefore !== 'running') {
 		refuse(`${name} is ${statusBefore}, not running — start it first`)
@@ -1264,15 +1369,13 @@ async function runRung(
 			// result is applied to the run as it is now, and only if the agent
 			// is still on the attempt the command was run for.
 			const run = await loadRun(io.workingDirectory, task)
-			const agent = agentOf(run, agentId)
+			const agent =
+				recordsOf(run, agentId).find(
+					({ item, part }) => item === chosen.item && part === chosen.part,
+				) ?? agentOf(run, agentId)
 			const at = stamp(run, clock())
 			const log = (eventKind: EventKind, message: string) =>
-				run.events.push({
-					agent: agentId,
-					at,
-					kind: eventKind,
-					message,
-				})
+				run.events.push(eventOf(agent, at, eventKind, message))
 			const outside =
 				changed === undefined
 					? []
@@ -1315,6 +1418,11 @@ async function runRung(
 						at,
 						decision: null,
 						file: entry,
+						...(agent.item
+							? {
+									item: agent.item,
+								}
+							: {}),
 					})
 					log('scope', `${entry} written outside every slice`)
 				}
@@ -1356,7 +1464,7 @@ const THIRD_FAILURE = 'the third routed failure stops the run at pending-hitl'
 
 function apply(
 	run: Run,
-	agentId: AgentId,
+	agent: AgentRun,
 	kind: string,
 	options: string[],
 	io: RunIO,
@@ -1374,15 +1482,10 @@ function apply(
 	guard(run, kind)
 
 	const task = run.task
-	const name = agentName(agentId)
-	const agent: AgentRun = agentOf(run, agentId)
+	const agentId = agent.id
+	const name = agentTitle(agent)
 	const log = (eventKind: EventKind, message: string) =>
-		run.events.push({
-			agent: agentId,
-			at,
-			kind: eventKind,
-			message,
-		})
+		run.events.push(eventOf(agent, at, eventKind, message))
 
 	const pr = one(options, '--pr')
 
@@ -1397,13 +1500,13 @@ function apply(
 			}
 
 			// On a delivery a part may start again, and what was built on it reopens.
-			if (agent.status === 'passed' && !move?.part) {
+			if (agent.status === 'passed' && !move?.item) {
 				refuse(
 					`${name} is passed — a passed agent goes back to work only when a failure is routed to it`,
 				)
 			}
 
-			const waiting = blockingQuestion(run, agentId)
+			const waiting = blockingQuestion(run, agent)
 
 			if (waiting) {
 				refuse(`${name} is blocked by ${waiting}, which is still open`)
@@ -1420,7 +1523,7 @@ function apply(
 			}
 
 			const doing = shortText('--doing', required(options, '--doing'))
-			const covers = coveredBy(run, agentId, many(options, '--covers'))
+			const covers = coveredBy(run, agent, many(options, '--covers'))
 
 			// The flow is an order, not a suggestion: an agent builds on what is
 			// upstream of it, so it starts only once all of that is passed or
@@ -1465,7 +1568,7 @@ function apply(
 
 					if (theirs) {
 						refuse(
-							`${name}'s slice ${mine} overlaps ${agentName(other.id)}'s ${theirs}, and ${agentName(other.id)} is running — agents running together write disjoint files (HRN-34)`,
+							`${name}'s slice ${mine} overlaps ${agentTitle(other)}'s ${theirs}, and ${agentTitle(other)} is running — agents running together write disjoint files (HRN-34)`,
 						)
 					}
 				}
@@ -1482,9 +1585,8 @@ function apply(
 				agent.covers = covers
 			}
 
-			if (move?.part) {
-				reopen(run, move.task, move.part, agentId, log)
-				agent.part = move.part
+			if (move?.item) {
+				reopen(run, move.task, move.item, agentId, log)
 			}
 
 			agent.doing = doing
@@ -1542,7 +1644,7 @@ function apply(
 			}
 
 			const problems =
-				move?.part !== undefined ? move.problems : passProblems(agent)
+				move?.item !== undefined ? move.problems : passProblems(agent)
 
 			if (problems.length > 0) {
 				log('finish', `refused: ${problems.join('; ')}`)
@@ -1567,21 +1669,7 @@ function apply(
 				)
 			}
 
-			const known = isAgentId(target)
-
-			if (!known) {
-				refuse(`--route-to ${target} is not an agent of the harness`)
-			}
-
-			// A failure goes to the owner of its root cause, and the Foreman
-			// owns no code (HRN-29).
-			if (target === 'foreman') {
-				refuse(
-					`--route-to ${target}: a failure goes back to the agent that owns its root cause, and ${agentName(target)} owns no code`,
-				)
-			}
-
-			const owner = ownerOf(run, target)
+			const owner = returnedTo(run, move?.task, target)
 
 			agent.status = 'failed'
 			agent.reason = reason
@@ -1596,7 +1684,7 @@ function apply(
 				run.status = 'pending-hitl'
 				log(
 					'route',
-					`${name} → ${agentName(owner.id)} not routed: ${THIRD_FAILURE}`,
+					`${name} → ${agentTitle(owner)} not routed: ${THIRD_FAILURE}`,
 				)
 				io.errorOutput(
 					`${task} is pending-hitl — ${THIRD_FAILURE}; no agent starts until a person decides\n`,
@@ -1611,7 +1699,7 @@ function apply(
 			delete owner.ended_at
 			log(
 				'route',
-				`${name} → ${agentName(owner.id)} · ${reason} · cycle ${run.cycle}/${MAX_CYCLES}`,
+				`${name} → ${agentTitle(owner)} · ${reason} · cycle ${run.cycle}/${MAX_CYCLES}`,
 			)
 
 			// On a delivery the part reopens when its agent goes back to it.
@@ -1620,7 +1708,7 @@ function apply(
 			}
 
 			io.standardOutput(
-				`${name} failed → ${agentName(owner.id)} · cycle ${run.cycle}/${MAX_CYCLES}\n`,
+				`${name} failed → ${agentTitle(owner)} · cycle ${run.cycle}/${MAX_CYCLES}\n`,
 			)
 			return 0
 		}
@@ -1663,26 +1751,28 @@ function apply(
 				refuse('a question carries its options: --option <o>...')
 			}
 
-			const unknown = blocks.filter((blocked) => !isAgentId(blocked))
+			const unknown = blocks.filter((blocked) => !isBlockable(blocked))
 
 			if (unknown.length > 0) {
 				refuse(
-					`--blocks names ${unknown.join(', ')}, not an agent of the harness`,
+					`--blocks names ${unknown.join(', ')}, not an agent of the harness nor an item`,
 				)
 			}
 
-			run.questions.push({
-				blocks: blocks as AgentId[],
+			const question: Question = {
+				blocks,
 				id,
 				options: choices,
 				status: 'open',
 				text,
-			})
+			}
+
+			run.questions.push(question)
 
 			// Only the branch that needs the answer stops; the rest go on.
-			for (const blocked of blocks as AgentId[]) {
-				const waiting = agentOf(run, blocked)
-
+			for (const waiting of run.agents.filter((entry) =>
+				isHeldBy(question, entry),
+			)) {
 				if (waiting.status === 'running') {
 					waiting.status = 'blocked'
 					waiting.reason = `waiting on ${id}`
@@ -1730,9 +1820,7 @@ function apply(
 					continue
 				}
 
-				const stillBlocked = AGENT_IDS.some(
-					(id) => id === waiting.id && blockingQuestion(run, id),
-				)
+				const stillBlocked = blockingQuestion(run, waiting)
 
 				if (!stillBlocked) {
 					waiting.status = 'pending'
@@ -1830,7 +1918,9 @@ function apply(
 			// Accepting a file is the plan gaining it: the agent's slice grows,
 			// so the next rung does not report the same file again.
 			if (decision === 'accepted') {
-				const writer = agentOf(run, entry.agent)
+				const writer =
+					recordsOf(run, entry.agent).find(({ item }) => item === entry.item) ??
+					agentOf(run, entry.agent)
 
 				writer.files = [
 					...new Set([
@@ -1907,13 +1997,7 @@ function apply(
 				)
 			}
 
-			const known = isAgentId(target)
-
-			if (!known || target === 'foreman') {
-				refuse(`--route-to ${target} is not an agent that owns code`)
-			}
-
-			const owner = ownerOf(run, target)
+			const owner = returnedTo(run, move?.task, target)
 
 			owner.status = 'pending'
 			owner.reason = `resumed by ${by}: ${reason}`
@@ -1922,14 +2006,14 @@ function apply(
 			run.status = 'running'
 			log(
 				'resume',
-				`${by} decided: ${reason} → ${agentName(owner.id)} · cycle 1/${MAX_CYCLES}`,
+				`${by} decided: ${reason} → ${agentTitle(owner)} · cycle 1/${MAX_CYCLES}`,
 			)
 
 			if (!move) {
 				invalidateDownstream(run, owner.id, by, log)
 			}
 
-			io.standardOutput(`${task} resumed by ${by} → ${agentName(owner.id)}\n`)
+			io.standardOutput(`${task} resumed by ${by} → ${agentTitle(owner)}\n`)
 			return 0
 		}
 

@@ -1,10 +1,12 @@
-import type { Part, Subtask, Task } from '@/board-model.js'
+import { recordOn } from '@/agent-items.js'
+import type { Task } from '@/board-model.js'
+import type { Item } from '@/items.js'
 import { owedByPerson, PART_RULES, waitingOn } from '@/parts.js'
 import {
 	type AgentId,
 	type AgentStatus,
 	agentName,
-	agentOf,
+	isHeldBy,
 	isInvolved,
 	type Run,
 } from '@/run-model.js'
@@ -35,6 +37,7 @@ export function agentLabel(id: AgentId): string {
 export const MARK = {
 	done: '✅',
 	failed: '🔴',
+	locked: '🔒',
 	open: '⚪',
 	waits: '🟡',
 	working: '🔵',
@@ -49,44 +52,46 @@ export const AGENT_MARK: Record<AgentStatus, string> = {
 	running: MARK.working,
 }
 
-/** What the person owes a part that nothing else holds. */
-export function owedNow(task: Task, part: Part, { status }: Subtask): string[] {
+/** What the person owes an item that nothing else holds. */
+export function owedNow(task: Task, { part, status }: Item): string[] {
 	return status === 'open' && waitingOn(task, part).length === 0
 		? owedByPerson(task, part)
 		: []
 }
 
-/** Where one part of a delivery stands. */
-export function partMark(
-	run: Run,
-	task: Task,
-	part: Part,
-	subtask: Subtask,
-): string {
-	if (subtask.status === 'done') {
+/** Where one item of a delivery stands. The proof is locked while a piece is left. */
+export function itemMark(run: Run, task: Task, item: Item): string {
+	const { part, status } = item
+
+	if (status === 'done') {
 		return MARK.done
 	}
 
-	if (subtask.status === 'open') {
-		return owedNow(task, part, subtask).length > 0 ? MARK.waits : MARK.open
+	if (status === 'open') {
+		const isLocked = part === 'e2e' && waitingOn(task, part).length > 0
+
+		return isLocked
+			? MARK.locked
+			: owedNow(task, item).length > 0
+				? MARK.waits
+				: MARK.open
 	}
 
-	if (subtask.status !== 'doing') {
+	if (status !== 'doing') {
 		return '❓'
 	}
 
-	const lead = agentOf(run, PART_RULES[part].lead)
-	const asked = run.questions.some(
-		({ blocks, status }) => status === 'open' && blocks.includes(lead.id),
-	)
+	const lead = recordOn(run, PART_RULES[part].lead, task, item)
 
-	if (run.status === 'pending-hitl' || lead.status === 'failed') {
+	if (run.status === 'pending-hitl' || lead?.status === 'failed') {
 		return MARK.failed
 	}
 
-	return !asked && lead.status === 'running' && lead.part === part
-		? MARK.working
-		: MARK.waits
+	const isAsked =
+		lead !== undefined &&
+		run.questions.some((question) => isHeldBy(question, lead))
+
+	return !isAsked && lead?.status === 'running' ? MARK.working : MARK.waits
 }
 
 /** Where a whole run stands: what stopped it, else what moves, else what holds it. */
