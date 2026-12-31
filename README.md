@@ -473,6 +473,24 @@ repository loads too.
 | `library-card` | HRN-53 | in the repository of a `@turystack/*` library, its `package.json`: `turystack.catalog` with `level` (`always`, `when-needed`, `with-approval`), `area`, `purpose`, `useWhen`, `instead`, `requires` and, when a part of it brings a service, an account or a cost, `approval` by infrastructure. A `useWhen` that imagines a need (`might`, `useful`, `future`) is a finding. A product, a private package and a skill have nothing to read; `config` and `testing-client` are internal and carry no card |
 | `infrastructure-approved` | HRN-54 | in a project with `apps/`: Redis, OpenSearch, Elasticsearch, WhatsApp, push, realtime, translation by an AI and the publishing on AWS, by their sign in `config.schema.ts` (`REDIS_URL`, `TRANSLATION_MODEL`…), `infra/infra.ts` (`redis(`, `realtime(`, `repository:`), `pipeline/pipeline.ts`, `docker-compose.yml`, a `package.json` or the source (comments, type imports and tests aside). Each needs a `## D-n` in force on `<blueprint>/content/overview/decisions.mdx` with `**Infraestrutura:** <name>`; a decision `proposta` or `substituída` approves nothing |
 
+## The gates on reads that grow with the list
+
+A read costs one statement and answers complete, whatever the number of rows.
+These four **fail** a run: a loop of reads works with ten rows and stops the
+screen with ten thousand.
+
+| Gate | Law | Reads |
+|---|---|---|
+| `no-read-in-loop` | UC-9 | every use-case, orchestrator, flow, step and `*.handler.ts` (tests aside): a repository's `find…`, `exists`, `count…`, `aggregate` or `query`, or the `execute` of an injected operation whose class starts with Get, Find, List, Count, Search or Resolve, inside a `for`, a `while`, a `do`, or the callback of `map`, `forEach`, `flatMap`, `reduce`, `Array.from` or a helper that runs over a list (`mapWithConcurrency`, `inBatchesOf`) — written there, or reached through a method of the class or a function of the file. A `while` or a `for (;;)` counts when the read asks by something the turn changes (`page`, a cursor, `ids[index]`): a poll and an optimistic retry pass. What a `for…of` walks is read once and passes. **Writes loop freely**, over few records in a transaction, and the reads of a turn that writes (or locks its row) pass with it; a set that grows with the customer is the reviewer's to refuse. Not read: ports and provider clients, a library's service, and what an operation does inside its own `execute` |
+| `no-memory-page` | REP-L1 | every backend source of `apps/*`, `domains/*` and `packages/*`, entities and `support/` included (route contracts, mocks, fixtures and test helpers aside), one finding per answer: a `total_items` or `total_pages` made of an array's `.length`, its variables followed; an answer with a `meta` whose `data` is `x.slice(<a start that moves>, …)`. Passes: a total from `count` or `findPage`, the `slice(0, limit)` of a read of one row more, a set the code fixes (`PLANS.length`), a total that arrives as a parameter. Not read: a count under another name (`total`, `by`) |
+| `no-rows-to-count` | REP-L1 | the same sources: `const rows = await xRepository.findMany({ … })` with no `limit`, or its place in a `const [a, rows] = await Promise.all([…])`, when **every** use of `rows` only measures it — `.length`, `.filter(…).length`, a `reduce` that starts from a number, `sumBy`, `Math.max(...rows.map(…))`, `new Set(rows.map(…)).size`. Passes, because a wrong finding costs more here than a missed one: any other use of the variable, a read with `lock` or with a spread in its options, rows chosen by a method of the entity, and rows that came from an operation |
+| `no-whole-list` | API-13 | web, in the frontend sources of `apps/*` and `packages/*` (tests and `~sdk/` aside): an effect that calls `onLoadMore`, `fetchNextPage` or the like with no sign of the person reaching the end; a `for`, `while` or `do` that asks for page after page, a ceiling or not; `Promise.all` or `useQueries` over the number of pages; a function that calls itself for the page after. Swift and Kotlin, in the `ios/` and `android/` of an app or a package: the same loops (`repeat` too) and recursion, an effect keyed on how many arrived (`.task(id: items.count)`, `LaunchedEffect(items.size)`) and one that watches the list's state (`state.collect { … fetchNextPage() }`), the project's own helpers followed. Passes: `onEndReached`, a click, an `IntersectionObserver`, a virtual list's last row, an effect of what is drawn only while there is more, the scroll of a `LazyColumn`, `useInfiniteQuery` itself |
+
+A case the law did not foresee — each read counts what the write before it
+changed, a provider that answers one at a time — is an entry of
+[`turystack.exceptions`](#a-declared-exception), with its reason. There is no
+comment that silences a line.
+
 ## The gates on what a screen asks and shows
 
 They **warn** and never fail a run: they are new, and read products written

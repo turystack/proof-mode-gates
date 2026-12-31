@@ -55,6 +55,8 @@ import { noInfraDefense } from '@/checks/infra-defense.js'
 import { inlineResource } from '@/checks/inline-resource.js'
 import { LIBRARY_CATALOG_CHECKS } from '@/checks/library-catalog.js'
 import { listPaginated } from '@/checks/list-paginated.js'
+import { noReadInLoop } from '@/checks/loop-reads.js'
+import { MEMORY_LIST_CHECKS } from '@/checks/memory-lists.js'
 import { MOBILE_CHECKS } from '@/checks/mobile.js'
 import { modelFieldOrder } from '@/checks/model-field-order.js'
 import { MODEL_NAMING_CHECKS } from '@/checks/model-naming.js'
@@ -111,6 +113,7 @@ import {
 	proofNotVersioned,
 } from '@/checks/versioned-files.js'
 import { webhookThroughQueue } from '@/checks/webhook-queue.js'
+import { noWholeList } from '@/checks/whole-list.js'
 import { WORKERS_NAMING_CHECKS } from '@/checks/workers-naming.js'
 import { writeOperationEffects } from '@/checks/write-operation-effects.js'
 import { writeResultNames } from '@/checks/write-result-names.js'
@@ -155,7 +158,9 @@ export const CHECKS: Check[] = [
 	noDummyWriteLock,
 	noHandMadeId,
 	noRawSqlFilter,
+	noReadInLoop,
 	noUndefinedSpread,
+	noWholeList,
 	oneCatalogue,
 	pagePermissionsComplete,
 	pipelineInSync,
@@ -203,6 +208,7 @@ export const CHECKS: Check[] = [
 	...FRONTEND_STRUCTURE_CHECKS,
 	...HARNESS_CHECKS,
 	...LIBRARY_CATALOG_CHECKS,
+	...MEMORY_LIST_CHECKS,
 	...MOBILE_CHECKS,
 	...MODEL_NAMING_CHECKS,
 	...NAMING_CHECKS,

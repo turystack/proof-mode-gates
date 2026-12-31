@@ -3350,6 +3350,17 @@ const PAIRS: Record<string, Pair> = {
 		},
 	},
 
+	'no-memory-page': {
+		clean: {
+			'domains/billing/src/use-cases/invoice/list-invoices/list-invoices.use-case.ts':
+				'const [data, total] = await Promise.all([read(limit), this.invoiceRepository.count({ where })])\nreturn { data, meta: { limit, page, total_items: total, total_pages: Math.ceil(total / limit) } }',
+		},
+		dirty: {
+			'domains/billing/src/use-cases/invoice/list-invoices/list-invoices.use-case.ts':
+				'return { data: rows.slice(start, start + limit), meta: { limit, page, total_items: rows.length, total_pages: Math.ceil(rows.length / limit) } }',
+		},
+	},
+
 	'no-nested-retry': {
 		clean: {
 			'src/adapters/payment.adapter.ts': 'retry(() => call())',
@@ -3407,6 +3418,17 @@ const PAIRS: Record<string, Pair> = {
 		},
 	},
 
+	'no-read-in-loop': {
+		clean: {
+			'domains/billing/src/use-cases/invoice/list-invoices/list-invoices.use-case.ts':
+				'const orders = await this.orderRepository.findMany({ where: (fields, { inArray }) => inArray(fields.order_id, ids) })',
+		},
+		dirty: {
+			'domains/billing/src/use-cases/invoice/list-invoices/list-invoices.use-case.ts':
+				'for (const id of ids) {\n  orders.push(await this.orderRepository.findById(id))\n}',
+		},
+	},
+
 	'no-read-per-item': {
 		clean: {
 			'apps/console/src/features/orders/components/order-card/order-card.tsx':
@@ -3428,6 +3450,19 @@ const PAIRS: Record<string, Pair> = {
 		dirty: {
 			'src/orders/cancel.tsx':
 				'<Dialog>\n  <h2>Cancel order</h2>\n  <button>delete</button>\n</Dialog>',
+		},
+	},
+
+	'no-rows-to-count': {
+		clean: {
+			'domains/billing/src/use-cases/invoice/get-invoice-count/get-invoice-count.use-case.ts':
+				'return this.invoiceRepository.count({ where })',
+			'domains/billing/src/use-cases/invoice/list-invoices/list-invoices.use-case.ts':
+				'const rows = await this.invoiceRepository.findMany({ where })\nreturn { rows, total: rows.length }',
+		},
+		dirty: {
+			'domains/billing/src/use-cases/invoice/get-invoice-count/get-invoice-count.use-case.ts':
+				'const rows = await this.invoiceRepository.findMany({ where })\nreturn rows.length',
 		},
 	},
 
@@ -3532,6 +3567,17 @@ const PAIRS: Record<string, Pair> = {
 				'return this.updateProfile.execute({\n  ...(body.name === undefined\n    ? {}\n    : {\n        name: body.name,\n      }),\n  user_id: profile.user_id,\n})',
 			'domains/iam/src/use-cases/user/update-profile/update-profile.ts':
 				'return this.userRepository.updateById(input.user_id, { ...(input.locale !== undefined ? { locale: input.locale } : {}) })',
+		},
+	},
+
+	'no-whole-list': {
+		clean: {
+			'apps/console/src/features/orders/components/order-list/order-list.tsx':
+				'return <PagedList onEndReached={fetchNextPage} />',
+		},
+		dirty: {
+			'apps/console/src/features/orders/components/order-list/order-list.tsx':
+				'useEffect(() => {\n  if (hasNextPage) {\n    fetchNextPage()\n  }\n}, [hasNextPage])',
 		},
 	},
 
