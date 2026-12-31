@@ -130,9 +130,13 @@ const MODIFIER = /^\.\s*[A-Za-z_$][\w$]*/
  * may take arguments of its own, nested to any depth —
  * `smoke.runIf(outsideProduction())('creates a role', …)`,
  * `it.each([['a', 1]])('%s …', …)` — so each argument list is skipped by its
- * matching bracket until the one that opens on the title.
+ * matching bracket until the one that opens on the title, and so is the
+ * table of an it.each`…`.
  */
-function titlesOf(source: string): {
+export function titlesOf(
+	source: string,
+	calls = TEST_CALL,
+): {
 	offset: number
 	title: string
 }[] {
@@ -149,7 +153,7 @@ function titlesOf(source: string): {
 		]),
 	)
 
-	for (const match of code.matchAll(TEST_CALL)) {
+	for (const match of code.matchAll(calls)) {
 		let at = match.index + match[0].length
 
 		while (at < code.length) {
@@ -159,6 +163,13 @@ function titlesOf(source: string): {
 
 			if (modifier) {
 				at += modifier[0].length
+				continue
+			}
+
+			const table = code[at] === '`' ? literalAt.get(at) : undefined
+
+			if (table) {
+				at += table.text.length
 				continue
 			}
 

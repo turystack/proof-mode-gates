@@ -115,7 +115,7 @@ describe('the glossary', () => {
 		])
 	})
 
-	it('names a heading that looks like the glossary and is not exactly ## Glossário', () => {
+	it('names a heading that looks like the glossary and is not exactly "## Glossário"', () => {
 		const reading = readGlossary(
 			[
 				'## Glossário {#glossario}',

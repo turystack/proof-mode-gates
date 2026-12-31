@@ -5044,6 +5044,18 @@ export const Card = () => <div className="absolute top-0" />`,
 		},
 	},
 
+	'test-names-english': {
+		clean: {
+			'apps/console/e2e/sign-in.spec.ts':
+				'test(\'opens "Esqueceu sua senha?" from the sign-in page\', async () => {})',
+		},
+		dirty: {
+			// ARC-TST-10: a name written in the language of the product.
+			'apps/console/e2e/sign-in.spec.ts':
+				"test('abre a tela quando a senha expira', async () => {})",
+		},
+	},
+
 	'theme-behaviour': {
 		clean: {
 			'apps/console/src/layouts/root-layout/root-layout.tsx':

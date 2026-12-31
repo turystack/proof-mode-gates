@@ -95,6 +95,7 @@ import { tableReaders } from '@/checks/table-readers.js'
 import { tableSort } from '@/checks/table-sort.js'
 import { testBindings } from '@/checks/test-bindings.js'
 import { TEST_HONESTY_CHECKS } from '@/checks/test-honesty.js'
+import { testNamesEnglish } from '@/checks/test-names-english.js'
 import { TEST_PLACEMENT_CHECKS } from '@/checks/test-placement.js'
 import { TEST_WRITING_CHECKS } from '@/checks/test-writing.js'
 import { TESTING_CHECKS } from '@/checks/testing.js'
@@ -181,6 +182,7 @@ export const CHECKS: Check[] = [
 	tableReaders,
 	tableSort,
 	testBindings,
+	testNamesEnglish,
 	themeBehaviour,
 	thinRoute,
 	unfilled,
