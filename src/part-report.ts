@@ -26,8 +26,8 @@ import { layerOf } from '@/checks/project-source.js'
  * the part's name, or the item's id when the part has several.
  *
  * It is not a delivery's report: it claims no id and closes no task. It says the
- * part can be built on, which is all the next part needs. Several tasks (`--task T-2,T-3`) share
- * one run and get a report each.
+ * part can be built on, which is all the next part needs. Several tasks (`--task T-2,T-3`), or
+ * several items of one (`--part T-2.3,T-2.4`), share one run and get a report each.
  */
 
 export const PART_REPORT_SCHEMA = 'turystack.part-report/1'
@@ -46,7 +46,7 @@ export type PartReport = {
 	schema: typeof PART_REPORT_SCHEMA
 	/** The base, what changed since it, and what each rung read. */
 	scope: Record<string, unknown>
-	/** The other tasks whose reports came from this same run. */
+	/** The other tasks, or the other items of this one, whose reports came from this same run. */
 	sharedWith?: string[]
 	structure: CheckResult[]
 	task: string
@@ -248,10 +248,11 @@ type PartOptions = {
 	packageManager: string
 }
 
-/** An item to prove, with its task. */
+/** An item to prove, with its task and the name it goes by. */
 type Chosen = {
 	id: string
 	item: Item
+	name: string
 	task: Task
 }
 
@@ -274,8 +275,32 @@ function chosenOf({ id, task }: AskedTask, name: string): Chosen | string {
 		: {
 				id,
 				item,
+				name: itemName(task, item),
 				task,
 			}
+}
+
+/**
+ * Each item asked for: one part of several tasks, or several items of one task.
+ * Or why the two lists say nothing together.
+ */
+function askedItems(
+	asked: AskedTask[],
+	names: string[],
+): (Chosen | string)[] | string {
+	if (asked.length > 1 && names.length > 1) {
+		return '--part takes several items of one task — name one task, or one part'
+	}
+
+	return asked.flatMap((entry) => names.map((name) => chosenOf(entry, name)))
+}
+
+/** The items whose rungs are not the ones of the first: one ladder cannot prove both. */
+function strangersOf([first, ...others]: Chosen[]): Chosen[] {
+	const rungs = (chosen: Chosen | undefined) =>
+		chosen ? PART_RULES[chosen.item.part].rungs.join() : ''
+
+	return others.filter((other) => rungs(other) !== rungs(first))
 }
 
 /** What changed in the items' files; for the proof, everything that did. */
@@ -457,24 +482,33 @@ function reportOf(
 }
 
 /**
- * Runs the rungs of one part, once, and writes a report for each task asked.
- * What differs between them is the findings about a task, which go to that task
- * alone. A task that cannot run its part is refused by name and does not hold
- * the others. Returns the exit code: 1 when any is red.
+ * Runs the rungs of one part, once, and writes a report for each task asked, or
+ * for each item of one task: `names` has them apart by commas. What differs
+ * between them is the structure findings: each item answers for its own files,
+ * and each task for what is about it. An item that cannot run is refused by name
+ * and does not hold the others. Returns the exit code: 1 when any is red.
  */
 export async function runPart(
 	context: CheckContext,
 	asked: AskedTask[],
-	name: string,
+	names: string,
 	options: PartOptions,
 	output: Output,
 ): Promise<number> {
 	const { errorOutput, standardOutput } = output
+	const listed = [
+		...new Set(names.split(',').map((name) => name.trim())),
+	]
+	const choices = askedItems(asked, listed)
+
+	if (typeof choices === 'string') {
+		errorOutput(`${choices}\n`)
+		return 1
+	}
+
 	const chosen: Chosen[] = []
 
-	for (const entry of asked) {
-		const choice = chosenOf(entry, name)
-
+	for (const choice of choices) {
 		if (typeof choice === 'string') {
 			errorOutput(`${choice}\n`)
 		} else {
@@ -482,15 +516,25 @@ export async function runPart(
 		}
 	}
 
-	const isRefused = chosen.length < asked.length
+	const isRefused = chosen.length < choices.length
 	const part = chosen[0]?.item.part
 
 	if (!part) {
 		return 1
 	}
 
+	const strangers = strangersOf(chosen)
+
+	if (strangers.length > 0) {
+		errorOutput(
+			`${strangers.map(({ name }) => name).join(', ')}: not the gates of ${chosen[0]?.name} — run them apart\n`,
+		)
+		return 1
+	}
+
 	const scope = await partScope(context, chosen, options.base)
 	const ids = chosen.map(({ id }) => id)
+	const others = (choice: Chosen) => chosen.filter((other) => other !== choice)
 
 	standardOutput(
 		`  since ${options.base.from}: ${scope.changed.length} changed file(s) of this part\n`,
@@ -502,7 +546,7 @@ export async function runPart(
 	}
 
 	const at = (options.now ?? new Date()).toISOString()
-	const structures = new Map<string, CheckResult[]>()
+	const structures = new Map<Chosen, CheckResult[]>()
 	const outcome = await runLadder({
 		packageManager: options.packageManager,
 		part,
@@ -510,9 +554,11 @@ export async function runPart(
 		structure: async () => {
 			const all = await options.checks()
 
-			for (const { id, item } of chosen) {
+			for (const choice of chosen) {
+				const { id, item } = choice
+
 				structures.set(
-					id,
+					choice,
 					structureFor(
 						structureOf(context, item, all),
 						ids.filter((other) => other !== id),
@@ -520,7 +566,7 @@ export async function runPart(
 				)
 			}
 
-			// The rungs below run while one task is still green: a red of another
+			// The rungs below run while one of them is still green: a red of another
 			// must not hide what they say about it.
 			const each = [
 				...structures.values(),
@@ -543,8 +589,8 @@ export async function runPart(
 	}
 
 	for (const choice of chosen) {
-		const { id, item, task } = choice
-		const structure = structures.get(id) ?? []
+		const { id, item, name, task } = choice
+		const structure = structures.get(choice) ?? []
 		const own = outcomeFor(outcome, structure)
 		const report = reportOf(
 			choice,
@@ -552,7 +598,7 @@ export async function runPart(
 			own,
 			structure,
 			scope,
-			ids.filter((other) => other !== id),
+			others(choice).map((other) => (other.id === id ? other.name : other.id)),
 		)
 		const file = resolve(context.workingDirectory, partReportPath(task, item))
 

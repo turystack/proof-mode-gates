@@ -75,6 +75,10 @@ ref of `--base`, or the `base_sha` of the task's run, or where the branch left
   (its side of the tree when it names none); the `e2e`, every change of the work.
   The typecheck is of the whole package, so two pieces in one package see each
   other's types.
+- `--part T-48.2,T-48.3` proves several items of one task in one run, over the
+  files of them all, and writes a report for each. Each answers for the structure
+  findings in its own files; a red typecheck or test is a red of every one of
+  them. Items with other gates, as `contract` and a piece, are refused.
 
 The report keeps the base, the changed files and what each rung read, in `scope`.
 `--dry-run` prints the same.
@@ -574,6 +578,7 @@ turystack-proof run --task T-12,T-13 --part contract   # the gates once, a repor
 turystack-proof run --task T-12 --part backend --dry-run   # lists its rungs and gates; runs and writes nothing
 turystack-proof run-event --task T-48 --agent finisher --kind start --part T-48.4 --doing 'the order on the phone'   # one piece of several
 turystack-proof run --task T-48 --part T-48.4   # reads only its places, into reports/T-48/4.json
+turystack-proof run --task T-48 --part T-48.2,T-48.3,T-48.4   # the gates once, a report for each item
 ```
 
 ```text

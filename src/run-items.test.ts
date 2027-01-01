@@ -417,6 +417,90 @@ describe('one contract, several pieces, one proof', () => {
 		).toBe(1)
 	})
 
+	it('proves several items in one run, with a report for each on its own files', async () => {
+		await finished('framer', 'contract')
+
+		expect(
+			await prove('T-48.2,T-48.3,T-48.5', [
+				'domains/mail/src/mail.ts',
+			]),
+		).toBe(1)
+
+		const sales = await readJson('.board/reports/T-48/2.json')
+		const console = await readJson('.board/reports/T-48/3.json')
+		const mail = await readJson('.board/reports/T-48/5.json')
+		const states = (report: {
+			ladder: {
+				id: string
+				state: string
+			}[]
+		}) =>
+			report.ladder.map(({ id, state }) => [
+				id,
+				state,
+			])
+
+		expect(states(sales)).toEqual([
+			[
+				'typecheck',
+				'pass',
+			],
+			[
+				'structure',
+				'pass',
+			],
+			[
+				'test',
+				'pass',
+			],
+		])
+		expect(states(console)).toEqual(states(sales))
+		expect(states(mail)).toEqual([
+			[
+				'typecheck',
+				'pass',
+			],
+			[
+				'structure',
+				'fail',
+			],
+			[
+				'test',
+				'skipped',
+			],
+		])
+		expect(sales).toMatchObject({
+			at: mail.at,
+			item: 'T-48.2',
+			part: 'backend',
+			places: PIECES[0]?.places,
+			sharedWith: [
+				'T-48.3',
+				'T-48.5',
+			],
+			task: 'T-48',
+		})
+		expect(standardOutput.match(/since main/g)).toHaveLength(1)
+		expect(standardOutput).toContain('✓ T-48 · T-48.2\n')
+		expect(standardOutput).toContain('✖ T-48 · T-48.5 — ')
+	})
+
+	it('refuses items with other gates, and runs the others when one is no item', async () => {
+		await finished('framer', 'contract')
+
+		expect(await prove('T-48.2,contract')).toBe(1)
+		expect(errorOutput).toContain(
+			'contract: not the gates of T-48.2 — run them apart',
+		)
+		await expect(readJson('.board/reports/T-48/2.json')).rejects.toThrow()
+
+		expect(await prove('T-48.2,T-48.9')).toBe(1)
+		expect(errorOutput).toContain('T-48 has no part T-48.9')
+		expect(await readJson('.board/reports/T-48/2.json')).toMatchObject({
+			item: 'T-48.2',
+		})
+	})
+
 	it('proves with the E2E of the API and of the screens, once every piece is done', async () => {
 		await finished('framer', 'contract')
 		await finished('framer', 'T-48.2')

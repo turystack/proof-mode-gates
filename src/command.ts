@@ -61,7 +61,9 @@ Usage:
                                          e2e runs the ones of the API and of the
                                          screens, for all that changed;
                                          --task T-2,T-3 runs them once and writes
-                                         a report for each, red if any is red
+                                         a report for each, red if any is red, and
+                                         so does --part T-2.3,T-2.4 for several
+                                         items of one task
   turystack-proof run --dry-run          each rung, with the files or packages it
                                          would read - runs nothing; with --part,
                                          its rungs and gates
