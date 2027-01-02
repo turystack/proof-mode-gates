@@ -7,12 +7,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
 	changeBase,
-	exportedValues,
 	runScope,
 	scopeNotes,
 	scopeRecord,
 	workspacePackages,
 } from '@/change-scope.js'
+import { exportedValues } from '@/module-links.js'
 import { describeRung, planOf } from '@/run.js'
 import { newRun, runPath, writeWhole } from '@/run-model.js'
 import type { CheckContext } from '@/types.js'
@@ -62,13 +62,14 @@ const PROJECT: Record<string, string> = {
 		'test:visual': 'playwright test --grep @evidence',
 		typecheck: 'tsc --noEmit',
 	}),
-	'apps/console/src/routes/orders/$orderId.tsx': '',
+	'apps/console/src/routes/orders/$orderId.tsx': 'export const Route = 1\n',
 	'domains/iam/package.json': manifest('@acme/iam'),
 	'domains/sales/package.json': manifest('@acme/sales', [
 		'@acme/money',
 	]),
 	'domains/sales/src/index.ts': "export * from './price.js'\n",
 	'domains/sales/src/other.ts': "import { roundOf } from '@acme/money'\n",
+	'domains/sales/src/price.test.ts': '',
 	'domains/sales/src/price.ts':
 		"import { rateOf } from '@acme/money'\nexport const priceOf = () => rateOf()\n",
 	'infra/infra.ts': '',
@@ -207,10 +208,10 @@ describe('what each rung reads', () => {
 
 		expect(unit.map(({ files }) => files)).toEqual([
 			[
-				'domains/sales/src/price.ts',
+				'domains/sales/src/price.test.ts',
 			],
 			[
-				'packages/money/src/rate.ts',
+				'packages/money/src/rate.test.ts',
 			],
 		])
 	})
@@ -287,8 +288,8 @@ describe('what each rung reads', () => {
 					'packages/money/src/rate.ts',
 				],
 				test: [
-					'@acme/sales',
-					'@acme/money',
+					'domains/sales/src/price.test.ts',
+					'packages/money/src/rate.test.ts',
 				],
 			},
 			unlinked: [
@@ -377,9 +378,9 @@ describe('the plan of a rung', () => {
 						'exec',
 						'sh',
 						'-c',
-						'pnpm prepare && vitest related --run "$@" --config unit.config.ts',
+						'pnpm prepare && vitest run "$@" --config unit.config.ts',
 						'sh',
-						'/repo/packages/money/src/rate.ts',
+						'/repo/packages/money/src/rate.test.ts',
 					],
 					directory: 'packages/money',
 				},

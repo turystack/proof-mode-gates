@@ -483,7 +483,7 @@
     {
       "id": "test",
       "name": "Unit Tests",
-      "command": "vitest related <9 file(s)>",
+      "command": "vitest run <9 test file(s)>",
       "state": "pass",
       "result": "94 passed · 0 failed"
     },
@@ -1278,6 +1278,8 @@
         [rung, Array.isArray(entries) ? entries : [entries]])
       const unread = [
         ['no E2E is tied to it', scope.unlinked ?? []],
+        ['no test was found for it', [...(scope.untested ?? []), ...(scope.generated ?? [])]],
+        ['too many tests behind it, and none of its own: the pipeline reads them', (scope.wide ?? []).map(({ module }) => module)],
         ['reaches the whole project: the pipeline reads it', scope.reach ?? []],
         ['in no package: only format and lint read it', scope.outside ?? []],
       ]

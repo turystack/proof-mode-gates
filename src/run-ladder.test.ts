@@ -49,6 +49,7 @@ async function project(scripts: Record<string, string>) {
 		recursive: true,
 	})
 	await writeFile(join(root, 'src/order.ts'), 'const a=1\n')
+	await writeFile(join(root, 'src/order.test.ts'), "import './order.js'\n")
 }
 
 /** The one file, changed, in a project of one package. */
@@ -60,6 +61,7 @@ const scopeOf = () =>
 			],
 			files: [
 				'package.json',
+				'src/order.test.ts',
 				'src/order.ts',
 			],
 			read: (file) => readFile(join(root, file), 'utf8').catch(() => ''),

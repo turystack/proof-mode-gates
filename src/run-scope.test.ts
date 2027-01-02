@@ -157,7 +157,7 @@ async function ladder() {
 			base,
 		},
 	)
-	const { raw, results } = await runLadder({
+	const { raw, results, tests } = await runLadder({
 		packageManager: join(tools, 'pm'),
 		scope,
 		structure: async () => [],
@@ -172,6 +172,7 @@ async function ladder() {
 				state,
 			]),
 		),
+		tests,
 	}
 }
 
@@ -253,15 +254,95 @@ describe('DLV-6 · a rung reads the change and what depends on it @change-scope'
 		)
 		await write('packages/money/src/rate.test.ts', testOf('rate', '3'))
 
-		const { raw, states } = await ladder()
+		const { raw, states, tests } = await ladder()
 
 		expect(states).toMatchObject({
 			coverage: 'skipped',
 			test: 'fail',
 			typecheck: 'pass',
 		})
+		// Vitest's own words, read for certain: which file is red, and where.
+		expect(
+			tests?.map(({ directory, failed, passed }) => ({
+				directory,
+				failed,
+				passed,
+			})),
+		).toEqual([
+			{
+				directory: 'domains/sales',
+				failed: [
+					'domains/sales/src/price.test.ts',
+				],
+				passed: false,
+			},
+			{
+				directory: 'packages/money',
+				failed: undefined,
+				passed: true,
+			},
+		])
 		expect(raw.test).toContain('price.test.ts')
 		expect(raw.test).not.toContain('other.test.ts')
+	})
+
+	it('is n/a when the configuration leaves the chosen test out, and remembers nothing', async () => {
+		await write(
+			'packages/money/vitest.config.js',
+			"export default { test: { exclude: ['src/rate.test.ts'] } }\n",
+		)
+		await write(
+			'packages/money/src/rate.test.ts',
+			`${testOf('rate', '2')}// again\n`,
+		)
+
+		for (const _ of [
+			1,
+			2,
+		]) {
+			const { states, tests } = await ladder()
+
+			expect(states.test).toBe('n/a')
+			expect(tests).toMatchObject([
+				{
+					isEmpty: true,
+					passed: true,
+				},
+			])
+		}
+	})
+
+	it('asks Vitest alone for a fixture, and remembers the green', async () => {
+		await write(
+			'packages/money/src/support/test/rate.fixture.ts',
+			'export const RATE = 2\n',
+		)
+		await write(
+			'packages/money/src/rate.test.ts',
+			`import { RATE } from './support/test/rate.fixture.js'\n${testOf('rate', 'RATE')}`,
+		)
+		git('add', '-A')
+		git('commit', '-q', '-m', 'fixture')
+		await write(
+			'packages/money/src/support/test/rate.fixture.ts',
+			'export const RATE = 3\n',
+		)
+
+		const red = await ladder()
+
+		expect(red.states.test).toBe('fail')
+		expect(red.raw.test).toContain('rate.test.ts')
+
+		await write(
+			'packages/money/src/support/test/rate.fixture.ts',
+			'export const RATE = 1 + 1\n',
+		)
+		expect((await ladder()).states.test).toBe('pass')
+
+		const again = await ladder()
+
+		expect(again.states.test).toBe('pass')
+		expect(again.tests).toEqual([])
 	})
 
 	it('holds the floor on the changed file, and on no other of its package', async () => {

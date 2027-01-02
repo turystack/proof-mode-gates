@@ -169,14 +169,25 @@ async function prove(name: string, red: string[] = []) {
 		'apps/api/e2e/order.e2e.test.ts',
 		'apps/console/e2e/order.e2e.test.ts',
 	]
+	const tests = [
+		'domains/sales/src/order.test.ts',
+		'domains/mail/src/mail.test.ts',
+		'apps/console/src/order.test.tsx',
+	]
 
 	return runPart(
 		{
 			changed: files.filter(
 				(file) => file.includes('/src/') || file.includes('/e2e/'),
 			),
-			files,
-			read: (file) => readFile(join(root, file), 'utf8').catch(() => ''),
+			files: [
+				...files,
+				...tests,
+			],
+			read: (file) =>
+				readFile(join(root, file), 'utf8').catch(() =>
+					file.includes('/src/') ? 'export const order = 1\n' : '',
+				),
 			workingDirectory: root,
 		},
 		[

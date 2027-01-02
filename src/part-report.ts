@@ -14,6 +14,8 @@ import {
 	runLadder,
 	stoppedRung,
 	structureRung,
+	type TestOutcome,
+	unitRung,
 } from '@/run.js'
 import { isContractPath } from '@/run-model.js'
 import type { CheckContext, CheckResult, RungResult } from '@/types.js'
@@ -309,14 +311,16 @@ function partScope(
 	chosen: Chosen[],
 	base: ChangeBase,
 ): Promise<RunScope> {
+	const owns = (file: string) =>
+		chosen.some(({ item }) => ownsFile(context, item, file))
+
 	return runScope(context, {
+		answers: owns,
 		base,
 		caseTests: chosen.flatMap(({ task }) =>
 			(task.cases ?? []).flatMap(({ test }) => test ?? []),
 		),
-		changed: context.changed.filter((file) =>
-			chosen.some(({ item }) => ownsFile(context, item, file)),
-		),
+		changed: context.changed.filter(owns),
 		holds: (directory) =>
 			chosen.some(({ item }) => holdsPackage(context, item, directory)),
 	})
@@ -375,13 +379,123 @@ function structureFor(results: CheckResult[], others: string[]): CheckResult[] {
 	})
 }
 
+/** The scope of the unit rung, cut to the packages that hold this item's files. */
+function unitScopeFor(
+	context: CheckContext,
+	{ item }: Chosen,
+	scope: RunScope,
+): RunScope {
+	const holds = (entry: {
+		package: {
+			dir: string
+		}
+	}) => holdsPackage(context, item, entry.package.dir)
+
+	return {
+		...scope,
+		generated: scope.generated.filter((file) => ownsFile(context, item, file)),
+		proved: scope.proved.filter(holds),
+		unit: scope.unit.filter(holds),
+		untested: scope.untested.filter((file) => ownsFile(context, item, file)),
+	}
+}
+
+/**
+ * Whether a red package is this item's: it has the test that failed, or the
+ * change that called for it. When the output does not say which test it was, or
+ * none of the items answers for one of them, it is of every item in the package.
+ */
+function isBlamed(
+	context: CheckContext,
+	choice: Chosen,
+	chosen: Chosen[],
+	{ directory, failed }: TestOutcome,
+	scope: RunScope,
+): boolean {
+	const entry = scope.unit.find(({ package: { dir } }) => dir === directory)
+	const holders = chosen.filter(({ item }) =>
+		holdsPackage(context, item, directory),
+	)
+	const answers = ({ item }: Chosen, test: string) =>
+		[
+			test,
+			...(entry?.calledBy.get(test) ?? []),
+			// Any of them may be behind it: the graph chose, and says not for which.
+			...(entry?.related ?? []),
+		].some((file) => ownsFile(context, item, file))
+
+	return (
+		failed === undefined ||
+		failed.some(
+			(test) =>
+				answers(choice, test) ||
+				!holders.some((holder) => answers(holder, test)),
+		)
+	)
+}
+
+/** The unit rung as this item sees it: its packages alone. */
+function unitFor(
+	context: CheckContext,
+	choice: Chosen,
+	chosen: Chosen[],
+	outcomes: TestOutcome[],
+	shared: RungResult,
+	scope: RunScope,
+	runner: string,
+) {
+	const own = unitScopeFor(context, choice, scope)
+	const held = outcomes.filter(({ directory }) =>
+		own.unit.some(({ package: { dir } }) => dir === directory),
+	)
+	const spared = held.filter(
+		(outcome) =>
+			!outcome.passed && !isBlamed(context, choice, chosen, outcome, scope),
+	)
+	const { raw, result } = unitRung(
+		shared,
+		own,
+		held.map((outcome) => ({
+			...outcome,
+			passed: outcome.passed || spared.includes(outcome),
+		})),
+		{
+			runner,
+			workingDirectory: context.workingDirectory,
+		},
+	)
+
+	return {
+		raw,
+		result: {
+			...result,
+			note:
+				[
+					...(result.note
+						? [
+								result.note,
+							]
+						: []),
+					...spared.map(
+						({ directory, failed = [] }) =>
+							`${directory || 'the root'} is red on tests of another item of this run, in its report: ${failed.join(', ')}`,
+					),
+				].join(' — ') || undefined,
+		},
+	}
+}
+
 /**
  * The one ladder that ran, as this task sees it: its own structure rung, and
- * nothing below it when that is red.
+ * nothing below it when that is red; and of the unit tests, its own packages.
  */
 function outcomeFor(
 	{ raw, results }: RunOutcome,
 	structure: CheckResult[],
+	unitOf: (shared: RungResult) => {
+		raw: string
+		result: RungResult
+	},
 ): RunOutcome {
 	const position = results.findIndex(({ id }) => id === 'structure')
 	const shared = results[position]
@@ -394,13 +508,24 @@ function outcomeFor(
 	}
 
 	const own = structureRung(shared, structure)
-	const below = results.slice(position + 1)
+	const texts: Record<string, string> = {
+		...raw,
+		structure: own.raw,
+	}
+	const below = results.slice(position + 1).map((result) => {
+		if (result.id !== 'test' || result.state === 'skipped') {
+			return result
+		}
+
+		const unit = unitOf(result)
+
+		texts.test = unit.raw
+
+		return unit.result
+	})
 
 	return {
-		raw: {
-			...raw,
-			structure: own.raw,
-		},
+		raw: texts,
 		results: [
 			...results.slice(0, position),
 			own.result,
@@ -484,9 +609,9 @@ function reportOf(
 /**
  * Runs the rungs of one part, once, and writes a report for each task asked, or
  * for each item of one task: `names` has them apart by commas. What differs
- * between them is the structure findings: each item answers for its own files,
- * and each task for what is about it. An item that cannot run is refused by name
- * and does not hold the others. Returns the exit code: 1 when any is red.
+ * between them is the structure findings and the unit tests: each item answers
+ * for its own files, and each task for what is about it. An item that cannot run
+ * is refused by name and does not hold the others. Returns the exit code: 1 when any is red.
  */
 export async function runPart(
 	context: CheckContext,
@@ -548,6 +673,7 @@ export async function runPart(
 	const at = (options.now ?? new Date()).toISOString()
 	const structures = new Map<Chosen, CheckResult[]>()
 	const outcome = await runLadder({
+		now: options.now,
 		packageManager: options.packageManager,
 		part,
 		scope,
@@ -591,7 +717,17 @@ export async function runPart(
 	for (const choice of chosen) {
 		const { id, item, name, task } = choice
 		const structure = structures.get(choice) ?? []
-		const own = outcomeFor(outcome, structure)
+		const own = outcomeFor(outcome, structure, (shared) =>
+			unitFor(
+				context,
+				choice,
+				chosen,
+				outcome.tests ?? [],
+				shared,
+				scope,
+				options.packageManager,
+			),
+		)
 		const report = reportOf(
 			choice,
 			at,

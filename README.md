@@ -59,8 +59,8 @@ ref of `--base`, or the `base_sha` of the task's run, or where the branch left
 | Format, Lint | the changed files |
 | Typecheck | the changed packages and every package that depends on them, what they import built first; a folder outside the packages by its own `tsconfig.json` |
 | Structure | the repository: a check compares files with each other, and one file alone proves nothing |
-| Unit Tests | the tests that import a changed file, and in other packages the ones that import a file using a value it exports, by name |
-| Coverage | the floor of each changed business file, and of no other |
+| Unit Tests | what differs from the last green of each package: the changed tests, the test beside each changed module, the test beside each module that uses a value of it by name, the tests that import that value, and the nearest ones past a user that has none |
+| Coverage | the floor of each changed business file, and of no other, on every test that reaches it (`vitest related`) |
 | E2E | the changed suites, those the task's `cases` name, and those of the routes, handlers and pages the change reaches |
 | Visual Evidence | the ones of the same pages tagged `@evidence` |
 
@@ -77,11 +77,65 @@ ref of `--base`, or the `base_sha` of the task's run, or where the branch left
   other's types.
 - `--part T-48.2,T-48.3` proves several items of one task in one run, over the
   files of them all, and writes a report for each. Each answers for the structure
-  findings in its own files; a red typecheck or test is a red of every one of
-  them. Items with other gates, as `contract` and a piece, are refused.
+  findings in its own files and for the unit tests of the packages that hold them;
+  a red typecheck is a red of every one of them. Items with other gates, as
+  `contract` and a piece, are refused.
 
 The report keeps the base, the changed files and what each rung read, in `scope`.
 `--dry-run` prints the same.
+
+### Which unit tests run
+
+A test is chosen by the name of the value it is about, seen through barrels, the
+`paths` of `tsconfig.json` and `export { a as b }`, never by the module graph:
+through an index, a graph reaches nearly every test of a package from any file.
+
+- A type, and a barrel that gained a line, choose no test. A name a barrel takes
+  from another module than before chooses those of who uses it.
+- A fixture, a test setup, a JSON and a file that only runs, with no exported
+  value, are left to `vitest related`, for those files alone. The note names them.
+- A user with no test beside it (a schema, a constant, a fixture that did not
+  change) is seen through to its own users, in any package that depends on it, to
+  the first step that finds a test. When more than 20 tests stand behind it, it is a
+  list of everything, as a table of tables or the index of the texts: none of them
+  is chosen for it, and the note names it with their number.
+- A changed file with no test found is named in the note, every time: a module, and
+  what no name ties to a test, as a migration or a package's configuration.
+  Generated files are counted there and named in the report. Text, style, picture
+  and font are left out.
+- A user with a test of its own ends the way: with `a` used by `b`, `b` by `c` and
+  each tested, a change of `a` runs the tests of `a` and `b`. The coverage rung of
+  the delivery and the pipeline read further.
+- Seen by nothing, and not said: a module loaded by a path built at run time or by
+  a glob, an alias that only the `vite` configuration declares, a deleted file (the
+  typecheck finds who still uses it), and a file outside every package.
+
+Every package of the rung runs, whatever is red in another. In a run of several
+items, a red package is red for the item that has the test that failed, for the one
+whose change called for it and for one that left a file of it to `vitest related`.
+When the output does not say for certain which test it was, it is red for every item
+with files in that package.
+
+### What was green already
+
+When the tests of a package pass, the content of every changed file of that run is
+kept for it, in `node_modules/.cache/turystack-proof`: on this disk, out of git. The
+next run tests only what differs, and the report says which packages did not run
+and since when they are green.
+
+- A red run, one that found no test, one that skipped any (with no database to run
+  on, say), one whose output does not count the files it ran, and one whose files
+  were written while the tests ran keep nothing. The note says how many were skipped.
+- A file that goes back to older content, or to the one of the base, differs and is
+  tested. A part keeps only the files it answers for, and forgets the green of any
+  other that is not what it was then.
+- The lockfile, what is installed, the root's configuration, the files at the top of
+  the package, its Vitest configuration and the setups it names, the major version
+  of Node and another base put it all aside. So does a changed file no selection
+  reads, as a migration in SQL, for its package and the ones that depend on it: the
+  run says so.
+- Missing or unreadable, everything that changed runs. To start over, delete the
+  folder.
 
 ## The docs and the board
 

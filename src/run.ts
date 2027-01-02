@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,11 +9,14 @@ import type { Part } from '@/board-model.js'
 import type {
 	PackageFiles,
 	RunScope,
+	UnitFiles,
 	WorkspacePackage,
 } from '@/change-scope.js'
 import { LADDER } from '@/ladder.js'
 import { PART_RULES } from '@/parts.js'
 import type { CheckResult, Rung, RungResult } from '@/types.js'
+import { remember } from '@/unit-memory.js'
+import { readVitest } from '@/vitest-output.js'
 
 const exec = promisify(execFile)
 
@@ -58,6 +62,25 @@ export const RUNG_SCRIPTS: Record<string, string[]> = {
 export type RunOutcome = {
 	raw: Record<string, string>
 	results: RungResult[]
+	/** What the unit tests of each package did, when that rung ran. */
+	tests?: TestOutcome[]
+}
+
+/** The unit tests of one package. */
+export type TestOutcome = {
+	/** The package's folder. */
+	directory: string
+	/** The test files that failed, from the repository's root, when the output says so for certain. */
+	failed?: string[]
+	isEmpty: boolean
+	/** Green, with every chosen test seen to run: what the memory keeps. */
+	isProof: boolean
+	output: string
+	passed: boolean
+	/** Tests the code itself left out, as with no database to run on. */
+	skipped: number
+	/** Files chosen and not run: the package's own configuration leaves them out. */
+	unrun: number
 }
 
 export function resolveScript(
@@ -121,6 +144,8 @@ export type RungPlan =
 			/** What it reads: files, or packages. */
 			items: string[]
 			note?: string
+			/** What a dry run lists in the place of `items`. */
+			reads?: string[]
 			state: 'runs'
 			steps: Step[]
 			unit: string
@@ -260,72 +285,167 @@ function typecheckPlan(scope: RunScope): RungPlan {
 
 const VITEST_RUN = /\bvitest run\b/
 
+/** What follows `vitest run` and is no option: the script's own filter, which would add to the files. */
+const VITEST_FILTERED = /\bvitest run\b(?:[ \t]+(?![-#])[^\s&|;<>]+)*/
+
+/** The package's own script, its options kept, on the files it is handed as arguments. */
+const handed = (script: string, command: string, files: string[]) => [
+	'exec',
+	'sh',
+	'-c',
+	script.replace(VITEST_FILTERED, () => `${command} "$@"`),
+	'sh',
+	...files,
+]
+
+const scriptOf = (rung: string, { scripts }: WorkspacePackage) =>
+	scripts[resolveScript(rung, scripts) ?? ''] ?? ''
+
+/** Whether the package has unit tests to run. */
+export const readsTests = (entry: WorkspacePackage) =>
+	VITEST_RUN.test(scriptOf('test', entry))
+
+const placeOf = ({ dir, name }: WorkspacePackage) => dir || name
+
+/** What the unit rung says of itself, one sentence each. */
+function unitNotes(scope: RunScope, left: UnitFiles[]): string[] {
+	const related = scope.unit.flatMap((entry) => entry.related)
+
+	return [
+		...(left.length > 0
+			? [
+					`not read here, no vitest run in their test script: ${packagesOf(left)}`,
+				]
+			: []),
+		...scope.proved.map(
+			({ at, package: entry }) =>
+				`${placeOf(entry)} not run: proved already, green on this same content at ${at}`,
+		),
+		...scope.unit.flatMap(({ package: entry, since }) =>
+			since
+				? [
+						`${placeOf(entry)}: only what differs from its green of ${since.at}, ${since.same} changed file(s) the same as then`,
+					]
+				: [],
+		),
+		...(related.length > 0
+			? [
+					`left to vitest related, no name ties them to a test: ${related.join(', ')}`,
+				]
+			: []),
+		...(scope.untested.length > 0
+			? [
+					`no test found for ${scope.untested.length} changed file(s): ${scope.untested.join(', ')}`,
+				]
+			: []),
+		...(scope.generated.length > 0
+			? [
+					`no test found for ${scope.generated.length} generated file(s), in the report by name`,
+				]
+			: []),
+		...(scope.wide.length > 0
+			? [
+					`left to the pipeline, too many tests behind a module with none of its own: ${scope.wide.map(({ module, tests }) => `${module} (${tests})`).join(', ')}`,
+				]
+			: []),
+	]
+}
+
+/** The chosen tests of each package, run by its own test script. */
+function unitPlan(scope: RunScope, workingDirectory: string): RungPlan {
+	const ready = scope.unit.filter((entry) => readsTests(entry.package))
+	const left = scope.unit.filter((entry) => !ready.includes(entry))
+	const notes = unitNotes(scope, left)
+
+	if (left.length > 0 && ready.length + scope.proved.length === 0) {
+		return {
+			note: [
+				`no vitest run in the test script of ${packagesOf(left)}`,
+				...notes.slice(1),
+			].join(' — '),
+			state: 'skipped',
+		}
+	}
+
+	if (ready.length + scope.proved.length === 0) {
+		return nothing(
+			[
+				'no unit test of the change',
+				...notes,
+			].join(' — '),
+		)
+	}
+
+	return {
+		items: ready.map((entry) => entry.package.name),
+		note: notes.join(' — ') || undefined,
+		reads: ready.flatMap(({ related, tests }) => [
+			...tests,
+			...related.map((file) => `${file} (vitest related)`),
+		]),
+		state: 'runs',
+		steps: ready.map(({ files, package: entry, related, tests }) => ({
+			args: handed(
+				scriptOf('test', entry),
+				related.length > 0 ? 'vitest related --run' : 'vitest run',
+				files.map((file) => resolve(workingDirectory, file)),
+			),
+			directory: entry.dir,
+			shown:
+				related.length > 0
+					? `${placeOf(entry)}: vitest related <${count(tests, 'test file(s)')}, ${count(related, 'changed file(s)')}>`
+					: `${placeOf(entry)}: vitest run <${count(tests, 'test file(s)')}>`,
+		})),
+		unit: 'package(s)',
+	}
+}
+
 /**
- * The package's own test script, its options kept, on the tests that import
- * what changed. The files reach the shell as arguments, never as text.
+ * The floor of each changed business file, on every test that reaches it: a
+ * narrower choice would measure less than the tests cover.
  */
-function vitestPlan(
-	rung: 'coverage' | 'test',
-	scope: RunScope,
-	workingDirectory: string,
-): RungPlan {
-	const isCoverage = rung === 'coverage'
-	const entries = isCoverage ? scope.coverage : scope.unit
-	const scriptOf = ({ scripts }: WorkspacePackage) =>
-		scripts[resolveScript(rung, scripts) ?? ''] ?? ''
+function coveragePlan(scope: RunScope, workingDirectory: string): RungPlan {
+	const entries = scope.coverage
 	const ready = entries.filter((entry) =>
-		VITEST_RUN.test(scriptOf(entry.package)),
+		VITEST_RUN.test(scriptOf('coverage', entry.package)),
 	)
 	const left = entries.filter((entry) => !ready.includes(entry))
 
 	if (entries.length === 0) {
-		return nothing(
-			isCoverage
-				? 'no changed business file: the floor is asked of no other'
-				: 'no changed module a unit test could import',
-		)
+		return nothing('no changed business file: the floor is asked of no other')
 	}
 
 	if (ready.length === 0) {
 		return {
-			note: `no vitest run in the ${RUNG_SCRIPTS[rung]?.[0]} script of ${packagesOf(left)}`,
+			note: `no vitest run in the test:coverage script of ${packagesOf(left)}`,
 			state: 'skipped',
 		}
 	}
 
 	return {
-		items: isCoverage
-			? ready.flatMap(({ files }) => files)
-			: ready.map((entry) => entry.package.name),
+		items: ready.flatMap(({ files }) => files),
 		note:
 			left.length > 0
-				? `not read here, no vitest run in their ${RUNG_SCRIPTS[rung]?.[0]} script: ${packagesOf(left)}`
+				? `not read here, no vitest run in their test:coverage script: ${packagesOf(left)}`
 				: undefined,
 		state: 'runs',
 		steps: ready.map(({ files, package: entry }) => ({
 			args: [
-				'exec',
-				'sh',
-				'-c',
-				scriptOf(entry).replace(VITEST_RUN, 'vitest related --run "$@"'),
-				'sh',
-				...files.map((file) => resolve(workingDirectory, file)),
-				...(isCoverage
-					? files.map(
-							(file) =>
-								`--coverage.include=${literalGlob(relative(entry.dir, file))}`,
-						)
-					: []),
+				...handed(
+					scriptOf('coverage', entry),
+					'vitest related --run',
+					files.map((file) => resolve(workingDirectory, file)),
+				),
+				...files.map(
+					(file) =>
+						`--coverage.include=${literalGlob(relative(entry.dir, file))}`,
+				),
 			],
 			directory: entry.dir,
-			...(isCoverage
-				? {
-						measures: files,
-					}
-				: {}),
-			shown: `${entry.dir || entry.name}: vitest related${isCoverage ? ' --coverage' : ''} <${count(files, 'file(s)')}>`,
+			measures: files,
+			shown: `${placeOf(entry)}: vitest related --coverage <${count(files, 'file(s)')}>`,
 		})),
-		unit: isCoverage ? 'business file(s)' : 'package(s)',
+		unit: 'business file(s)',
 	}
 }
 
@@ -411,8 +531,9 @@ export function planOf(
 		case 'typecheck':
 			return typecheckPlan(scope)
 		case 'coverage':
+			return coveragePlan(scope, workingDirectory)
 		case 'test':
-			return vitestPlan(rung, scope, workingDirectory)
+			return unitPlan(scope, workingDirectory)
 		case 'e2e':
 		case 'visual':
 			return suitePlan(rung, scope)
@@ -443,7 +564,7 @@ export async function describeRung(
 	return [
 		`${label} ${count(plan.items, plan.unit)}`,
 		...plan.steps.map(({ shown }) => `      $ ${shown}`),
-		...plan.items.map((item) => `        ${item}`),
+		...(plan.reads ?? plan.items).map((item) => `        ${item}`),
 		...(plan.note
 			? [
 					`      ${plan.note}`,
@@ -452,8 +573,6 @@ export async function describeRung(
 		'',
 	].join('\n')
 }
-
-const NO_TESTS = /No test files found/
 
 /**
  * Runs the steps in order, to the first red. A test run that found no test
@@ -477,7 +596,7 @@ async function runSteps(
 				cwd: resolve(workingDirectory, step.directory ?? ''),
 				maxBuffer: OUTPUT_LIMIT,
 			})
-			const isEmpty = NO_TESTS.test(`${stdout}${stderr}`)
+			const { isEmpty } = readVitest(`${stdout}${stderr}`)
 
 			printed.push(stdout.trim())
 
@@ -543,6 +662,182 @@ async function format(
 	}
 }
 
+/** A test file as Vitest names it, from the repository's root. */
+function testAt(
+	{ package: { dir }, tests }: UnitFiles,
+	named: string,
+	workingDirectory: string,
+): string | undefined {
+	const beside = dir === '' ? named : `${dir}/${named}`
+	const chosen = tests.filter(
+		(test) => test === beside || test.endsWith(`/${named}`),
+	)
+
+	if (tests.includes(beside)) {
+		return beside
+	}
+
+	return chosen.length === 1
+		? chosen[0]
+		: existsSync(resolve(workingDirectory, beside))
+			? beside
+			: undefined
+}
+
+/** Every package of the unit rung, whatever one of them says: a red of one is not of another. */
+async function runTests(
+	scope: RunScope,
+	steps: Step[],
+	runner: string,
+	workingDirectory: string,
+): Promise<TestOutcome[]> {
+	const outcomes: TestOutcome[] = []
+
+	for (const step of steps) {
+		const directory = step.directory ?? ''
+		const entry = scope.unit.find(({ package: { dir } }) => dir === directory)
+		let output = ''
+		let printed = ''
+		let passed = true
+
+		try {
+			const { stderr, stdout } = await exec(runner, step.args, {
+				cwd: resolve(workingDirectory, directory),
+				maxBuffer: OUTPUT_LIMIT,
+			})
+
+			output = stdout.trim()
+			printed = `${stdout}\n${stderr}`
+		} catch (error) {
+			output = outputOf(error)
+			printed = output
+			passed = false
+		}
+
+		const { failed, hasFailed, isEmpty, ran, skipped } = readVitest(printed)
+
+		// `vitest run` exits with an error when it found no file, and that is no red test.
+		passed ||= isEmpty
+		// Behind a pipe or an `||`, the command says green of a red run.
+		passed &&= !hasFailed
+
+		const files = failed?.map(
+			(file) => entry && testAt(entry, file, workingDirectory),
+		)
+		const isRead = files?.every((file) => file !== undefined) ?? false
+		const unrun = isEmpty
+			? 0
+			: Math.max(0, (entry?.tests.length ?? 0) - (ran ?? Infinity))
+
+		outcomes.push({
+			directory,
+			...(isRead && !passed
+				? {
+						failed: files as string[],
+					}
+				: {}),
+			isEmpty,
+			isProof: passed && Boolean(ran) && unrun === 0 && skipped === 0,
+			output,
+			passed,
+			skipped,
+			unrun,
+		})
+	}
+
+	return outcomes
+}
+
+/** What the unit rung says of these packages: all of a run, or those of one part. */
+export function unitRung(
+	rung: Rung,
+	scope: RunScope,
+	outcomes: TestOutcome[],
+	options: {
+		runner: string
+		workingDirectory: string
+	},
+): {
+	raw: string
+	result: RungResult
+} {
+	const plan = unitPlan(scope, options.workingDirectory)
+	const raw = outcomes.map(({ output }) => output).join('\n')
+
+	if (plan.state !== 'runs') {
+		return {
+			raw,
+			result: unrunRung(rung, plan),
+		}
+	}
+
+	const passed = outcomes.every((outcome) => outcome.passed)
+	const empty = outcomes.filter(({ isEmpty }) => isEmpty)
+	const isIdle =
+		passed && scope.proved.length === 0 && empty.length === outcomes.length
+	const notes = [
+		...(plan.note
+			? [
+					plan.note,
+				]
+			: []),
+		...(empty.length > 0
+			? [
+					`no test ran in ${empty.map(({ directory }) => directory || 'the root').join(', ')}`,
+				]
+			: []),
+		...outcomes
+			.filter(({ unrun }) => unrun > 0)
+			.map(
+				({ directory, unrun }) =>
+					`${unrun} chosen test file(s) did not run in ${directory || 'the root'}: its Vitest configuration leaves them out`,
+			),
+		...outcomes
+			.filter(({ skipped }) => skipped > 0)
+			.map(
+				({ directory, skipped }) =>
+					`${skipped} test(s) skipped in ${directory || 'the root'}: what they cover is not proved, and this green is not kept`,
+			),
+	]
+	const proved =
+		scope.proved.length > 0 ? `, ${scope.proved.length} proved already` : ''
+
+	return {
+		raw,
+		result: {
+			...rung,
+			command:
+				plan.steps
+					.map(({ shown }) => `${options.runner} · ${shown}`)
+					.join('; ') || 'nothing to run again',
+			note: notes.join(' — ') || undefined,
+			result: isIdle
+				? 'n/a'
+				: `${passed ? 'passed' : 'failed'}, ${count(plan.items, plan.unit)}${proved}`,
+			state: isIdle ? 'n/a' : passed ? 'pass' : 'fail',
+		},
+	}
+}
+
+/** A rung that did not run is not green: each reason goes under its own name. */
+function unrunRung(
+	rung: Rung,
+	{
+		note,
+		state,
+	}: {
+		note: string
+		state: 'n/a' | 'skipped'
+	},
+): RungResult {
+	return {
+		...rung,
+		note,
+		result: state === 'n/a' ? 'n/a' : 'not configured',
+		state,
+	}
+}
+
 /** What a command that failed printed, or why it never started. */
 function outputOf(error: unknown): string {
 	const failure = error as Error & {
@@ -602,6 +897,25 @@ export function stoppedRung({ command, id, name, proves }: Rung): RungResult {
 	}
 }
 
+/** Remembers each package whose chosen tests all ran and passed, and no other. */
+async function keepGreen(
+	scope: RunScope,
+	outcomes: TestOutcome[],
+	now: Date,
+	workingDirectory: string,
+): Promise<void> {
+	for (const { directory, isProof } of outcomes) {
+		const entry = scope.unit.find(({ package: { dir } }) => dir === directory)
+
+		if (entry && isProof) {
+			await remember(workingDirectory, {
+				...entry.pending,
+				at: now.toISOString(),
+			})
+		}
+	}
+}
+
 export async function runLadder(options: {
 	workingDirectory: string
 	packageManager?: string
@@ -610,6 +924,7 @@ export async function runLadder(options: {
 	/** What changed, and what depends on it: all a rung reads. */
 	scope: RunScope
 	structure: () => Promise<CheckResult[]>
+	now?: Date
 }): Promise<RunOutcome> {
 	const runner = options.packageManager ?? 'pnpm'
 	const { part, scope, workingDirectory } = options
@@ -617,6 +932,7 @@ export async function runLadder(options: {
 	const results: RungResult[] = []
 	const raw: Record<string, string> = {}
 	const rungs = part ? rungsOf(part) : LADDER
+	let tests: TestOutcome[] | undefined
 	let stopped = false
 
 	for (const rung of rungs) {
@@ -636,15 +952,23 @@ export async function runLadder(options: {
 
 		const plan = planOf(rung.id, scope, scripts, workingDirectory)
 
-		// A rung that did not run is not green: "nothing here to prove" and "this
-		// project has no e2e" are facts worth printing, each under its own name.
 		if (plan.state !== 'runs') {
-			results.push({
-				...rung,
-				note: plan.note,
-				result: plan.state === 'n/a' ? 'n/a' : 'not configured',
-				state: plan.state,
+			results.push(unrunRung(rung, plan))
+			continue
+		}
+
+		if (rung.id === 'test') {
+			tests = await runTests(scope, plan.steps, runner, workingDirectory)
+
+			const unit = unitRung(rung, scope, tests, {
+				runner,
+				workingDirectory,
 			})
+
+			await keepGreen(scope, tests, options.now ?? new Date(), workingDirectory)
+			raw.test = unit.raw
+			results.push(unit.result)
+			stopped = unit.result.state === 'fail'
 			continue
 		}
 
@@ -718,5 +1042,10 @@ export async function runLadder(options: {
 	return {
 		raw,
 		results,
+		...(tests
+			? {
+					tests,
+				}
+			: {}),
 	}
 }

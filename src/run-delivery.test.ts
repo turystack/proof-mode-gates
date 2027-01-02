@@ -767,11 +767,14 @@ describe('run --part', () => {
 			'apps/console/package.json',
 			CONTRACT,
 			SCREEN,
+			SCREEN.replace('.tsx', '.test.tsx'),
 		],
 		read: async (file) =>
 			file === 'pnpm-workspace.yaml'
 				? 'packages:\n  - apps/*\n'
-				: readFile(join(root, file), 'utf8').catch(() => ''),
+				: file === SCREEN
+					? 'export const Order = () => null\n'
+					: readFile(join(root, file), 'utf8').catch(() => ''),
 		workingDirectory: root,
 	})
 	const packageManager = () => join(root, 'tools/pm')

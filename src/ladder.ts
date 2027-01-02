@@ -37,7 +37,7 @@ export const LADDER: Rung[] = [
 		proves: 'placement, barrels, route shape, generated artifacts untouched',
 	},
 	{
-		command: 'vitest related --run <changed files>',
+		command: 'vitest run <the tests of the change>',
 		id: 'test',
 		name: 'Unit Tests',
 		proves:

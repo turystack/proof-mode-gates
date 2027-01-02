@@ -137,6 +137,7 @@ async function change() {
 	git('add', '-A')
 	git('commit', '-q', '-m', 'first')
 	await write('src/order.ts', 'export const order = 1\n')
+	await write('src/order.test.ts', "import { order } from './order.js'\n")
 }
 
 /**
@@ -377,7 +378,9 @@ describe('run', () => {
 		await expect(proof('run')).rejects.toThrow(/nothing says what changed/)
 
 		await change()
-		await rm(join(root, 'src/order.ts'))
+		await rm(join(root, 'src'), {
+			recursive: true,
+		})
 		await expect(proof('run', '--dry-run')).rejects.toThrow(
 			/nothing changed since main/,
 		)
@@ -673,7 +676,7 @@ describe('run --part', () => {
 		).toEqual([
 			`${pm} · run typecheck <1 package(s)>`,
 			'turystack-proof structure',
-			`${pm} · apps/api: vitest related <1 file(s)>`,
+			`${pm} · apps/api: vitest run <1 test file(s)>`,
 		])
 		// neither the board nor the root is this part's
 		expect(report.scope.changed).toEqual([
